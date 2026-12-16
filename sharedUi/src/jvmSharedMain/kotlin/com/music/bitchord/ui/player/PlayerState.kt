@@ -50,7 +50,9 @@ internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
     // The switch turns the feature off outright; this is the narrower "not
     // over cellular" case — see [PlayerSettings.canvasOverCellular] for why a
     // clip's own loop makes that worth guarding separately from a still image.
-    val canvasAllowedNow = canvasEnabled && (meteredConnection != true || canvasOverCellular)
+    val isLocalFile = song.localUri != null || song.localPath != null
+    val canvasAllowedRemote = canvasEnabled && (meteredConnection != true || canvasOverCellular)
+    val canTryLookup = canvasAllowedRemote || (canvasEnabled && isLocalFile)
     // Keyed on the song's identity rather than its videoId: a version switch
     // swaps the videoId for another cut of the *same* song, and a canvas is
     // searched for by title and artist — resetting here threw the clip out
@@ -59,8 +61,8 @@ internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
     // clean; the same-titled-impostor case is guarded where the clip is
     // adopted, by [CanvasArtwork.matches].
     var canvas by remember(song.title, song.artist) { mutableStateOf<CanvasArtwork?>(null) }
-    LaunchedEffect(song.videoId, song.albumName, canvasAllowedNow, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
-        if (!canvasAllowedNow) {
+    LaunchedEffect(song.videoId, song.albumName, song.localUri, song.localPath, canTryLookup, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
+        if (!canTryLookup) {
             canvas = null
             return@LaunchedEffect
         }
@@ -84,13 +86,18 @@ internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
         // all that was spent waiting is the wait. If it never does — a track
         // with no album, or a lookup that failed — the search still goes out,
         // just a beat later, which is imperceptible for decoration.
-        if (canvas == null && song.albumName == null) delay(ALBUM_SETTLE_MS)
+        if (canvas == null && !isLocalFile && song.albumName == null) delay(ALBUM_SETTLE_MS)
         // Keep what an earlier pass found if this one comes back empty, rather
         // than pulling a playing clip out from under itself.
-        canvas = PlayerPlatform.host.canvasFor(song) ?: canvas
+        val resolved = PlayerPlatform.host.canvasFor(song)
+        canvas = resolved ?: canvas
     }
 
-    return canvas?.takeIf { canvasAllowedNow && (!disableSpotifyCanvas || it.source != CanvasSource.SPOTIFY) }
+    return canvas?.takeIf { art ->
+        val isLocalArt = art.url.startsWith("file://") || art.url.startsWith("content://")
+        val allowed = if (isLocalArt) canvasEnabled else canvasAllowedRemote
+        allowed && (!disableSpotifyCanvas || art.source != CanvasSource.SPOTIFY)
+    }
 }
 
 /**

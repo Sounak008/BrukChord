@@ -74,8 +74,15 @@ object CanvasRepository {
      * ([NowPlayingScreen], which checks [AppSettings.canvasOverCellular]).
      */
     suspend fun canvasFor(song: Song): CanvasArtwork? {
-        // Only skip when there is no catalogue identity to search on.
-        if (song.videoId.isBlank() && (song.localUri != null || song.localPath != null)) return null
+        if (song.localUri != null || song.localPath != null) {
+            val local = withContext(Dispatchers.IO) { LocalAnimatedArtwork.find(song) }
+            if (local != null) {
+                val localKey = "local|${song.localPath ?: song.localUri}"
+                synchronized(cache) { cache[localKey] = Entry(local, withAlbum = true) }
+                return local
+            }
+            if (song.videoId.isBlank()) return null
+        }
 
         val title = song.title.cleaned()
         val artist = song.artist.cleaned()
@@ -157,6 +164,10 @@ object CanvasRepository {
      * through the settling delay again to arrive back at the same clip.
      */
     fun cached(song: Song): CanvasArtwork? {
+        if (song.localUri != null || song.localPath != null) {
+            val localKey = "local|${song.localPath ?: song.localUri}"
+            synchronized(cache) { cache[localKey]?.artwork }?.let { return it }
+        }
         val key = cacheKey(
             base = "song|${song.videoId}",
             spotifyFirst = AppSettings.effectivePrioritizeSpotifyCanvas.value,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BlendMode
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -12,6 +13,9 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -21,6 +25,7 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -56,6 +61,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import com.music.bitchord.ui.graphics.FADE_CURVE_STOPS
@@ -66,11 +72,14 @@ import com.music.bitchord.data.Http
 import com.music.bitchord.data.canvas.CanvasArtwork
 import com.music.bitchord.data.canvas.CanvasCache
 import com.music.bitchord.data.settings.AppSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import kotlin.coroutines.resume
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -227,6 +236,27 @@ internal fun AndroidCanvasArtworkPlayer(
     nowPlaying: Boolean = false,
 ) {
     val context = LocalContext.current
+
+    if (isAnimatedImageUrl(canvas.url)) {
+        AndroidAnimatedImageCanvasPlayer(
+            canvas = canvas,
+            modifier = modifier,
+            contentMode = contentMode,
+            alignPortraitTop = alignPortraitTop,
+            onAspectRatioChanged = onAspectRatioChanged,
+            presentationAlpha = presentationAlpha,
+            onRenderedChanged = onRenderedChanged,
+            onFrameCaptured = onFrameCaptured,
+            refreshFrameEveryMs = refreshFrameEveryMs,
+            frameCapturePx = frameCapturePx,
+            onCoverChanged = onCoverChanged,
+            bottomFade = bottomFade,
+            bottomFadeEndPx = bottomFadeEndPx,
+            pausedForTransition = pausedForTransition,
+            revealInstantly = revealInstantly,
+        )
+        return
+    }
 
     var url by remember(canvas) { mutableStateOf(canvas.url) }
     var rendered by remember(canvas) { mutableStateOf(false) }
@@ -1098,10 +1128,201 @@ internal fun mimeTypeOf(url: String): String? {
 }
 
 /** Shared by the displayed clip and the AutoMix standby; silent and no audio focus. */
+private fun isAnimatedImageUrl(url: String): Boolean {
+    val clean = url.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+    return clean.endsWith(".webp") || clean.endsWith(".gif")
+}
+
+@Composable
+private fun AndroidAnimatedImageCanvasPlayer(
+    canvas: CanvasArtwork,
+    modifier: Modifier = Modifier,
+    contentMode: CanvasContentMode = CanvasContentMode.CROP,
+    alignPortraitTop: Boolean = false,
+    onAspectRatioChanged: (Float) -> Unit = {},
+    presentationAlpha: () -> Float = { 1f },
+    onRenderedChanged: (Boolean) -> Unit = {},
+    onFrameCaptured: (ImageBitmap) -> Unit = {},
+    refreshFrameEveryMs: Long? = null,
+    frameCapturePx: Int = FRAME_CAPTURE_PX,
+    onCoverChanged: (Float) -> Unit = {},
+    bottomFade: Float = 0f,
+    bottomFadeEndPx: Float? = null,
+    pausedForTransition: Boolean = false,
+    revealInstantly: Boolean = false,
+) {
+    val context = LocalContext.current
+    val reportRendered by rememberUpdatedState(onRenderedChanged)
+    val reportAspect by rememberUpdatedState(onAspectRatioChanged)
+    val reportFrame by rememberUpdatedState(onFrameCaptured)
+    val reportCover by rememberUpdatedState(onCoverChanged)
+    val currentPresentationAlpha by rememberUpdatedState(presentationAlpha)
+
+    var drawable by remember(canvas.url) { mutableStateOf<Drawable?>(null) }
+    var rendered by remember(canvas.url) { mutableStateOf(false) }
+    var bounds by remember { mutableStateOf(IntSize.Zero) }
+    var imageView by remember(canvas.url) { mutableStateOf<ImageView?>(null) }
+
+    LaunchedEffect(canvas.url) {
+        rendered = false
+        reportRendered(false)
+        reportAspect(0f)
+        val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val uri = Uri.parse(canvas.url)
+                    val source = when (uri.scheme) {
+                        "file" -> uri.path?.let { ImageDecoder.createSource(File(it)) }
+                        "content" -> ImageDecoder.createSource(context.contentResolver, uri)
+                        else -> null
+                    }
+                    source?.let {
+                        ImageDecoder.decodeDrawable(it) { decoder, _, _ ->
+                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        }
+                    }
+                }.onFailure {
+                    Log.w(TAG, "Failed decoding animated image canvas ${canvas.url}: ${it.message}")
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
+        drawable = decoded
+        if (decoded != null) {
+            val w = decoded.intrinsicWidth
+            val h = decoded.intrinsicHeight
+            if (w > 0 && h > 0) reportAspect(w.toFloat() / h.toFloat())
+            if (decoded is AnimatedImageDrawable) {
+                decoded.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+            }
+            rendered = true
+            reportRendered(true)
+            if (frameCapturePx > 0) {
+                captureDrawableFrame(decoded, frameCapturePx)?.let { reportFrame(it.asImageBitmap()) }
+            }
+        }
+    }
+
+    val foreground = rememberIsForeground()
+    LaunchedEffect(drawable, foreground, pausedForTransition) {
+        val anim = drawable as? AnimatedImageDrawable ?: return@LaunchedEffect
+        if (foreground && !pausedForTransition) anim.start() else anim.stop()
+    }
+
+    LaunchedEffect(drawable, rendered, foreground, pausedForTransition, refreshFrameEveryMs, frameCapturePx) {
+        val interval = refreshFrameEveryMs ?: return@LaunchedEffect
+        val d = drawable ?: return@LaunchedEffect
+        if (frameCapturePx <= 0 || !rendered || !foreground || pausedForTransition) return@LaunchedEffect
+        while (isActive) {
+            delay(interval)
+            captureDrawableFrame(d, frameCapturePx)?.let { reportFrame(it.asImageBitmap()) }
+        }
+    }
+
+    val alpha by animateFloatAsState(
+        targetValue = if (rendered) 1f else 0f,
+        animationSpec = if (revealInstantly) snap() else tween(durationMillis = 320),
+        label = "animatedImageCanvasAlpha",
+    )
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { alpha * currentPresentationAlpha() }.collect { reportCover(it) }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            (drawable as? AnimatedImageDrawable)?.stop()
+            reportRendered(false)
+            reportCover(0f)
+            reportAspect(0f)
+        }
+    }
+
+    AndroidView(
+        factory = { viewContext ->
+            ImageView(viewContext).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                scaleType = when (contentMode) {
+                    CanvasContentMode.CROP -> ImageView.ScaleType.CENTER_CROP
+                    CanvasContentMode.FIT_PORTRAIT ->
+                        if (alignPortraitTop) ImageView.ScaleType.MATRIX else ImageView.ScaleType.FIT_CENTER
+                }
+                this.alpha = 0f
+                imageView = this
+            }
+        },
+        update = { view ->
+            imageView = view
+            if (view.drawable !== drawable) {
+                view.setImageDrawable(drawable)
+            }
+            view.scaleType = when (contentMode) {
+                CanvasContentMode.CROP -> ImageView.ScaleType.CENTER_CROP
+                CanvasContentMode.FIT_PORTRAIT ->
+                    if (alignPortraitTop) ImageView.ScaleType.MATRIX else ImageView.ScaleType.FIT_CENTER
+            }
+            if (alignPortraitTop && contentMode != CanvasContentMode.CROP && drawable != null &&
+                view.width > 0 && view.height > 0 &&
+                drawable!!.intrinsicWidth > 0 && drawable!!.intrinsicHeight > 0
+            ) {
+                val dw = drawable!!.intrinsicWidth.toFloat()
+                val dh = drawable!!.intrinsicHeight.toFloat()
+                val scale = minOf(view.width / dw, view.height / dh)
+                val dx = (view.width - dw * scale) * 0.5f
+                view.imageMatrix = Matrix().apply {
+                    setScale(scale, scale)
+                    postTranslate(dx, 0f)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val shader = if (bottomFade > 0f && bounds.height > 0) {
+                    createBottomFade(bottomFade, bounds, bottomFadeEndPx)
+                } else {
+                    null
+                }
+                view.setRenderEffect(
+                    shader?.let {
+                        RenderEffect.createBlendModeEffect(
+                            RenderEffect.createShaderEffect(it),
+                            RenderEffect.createOffsetEffect(0f, 0f),
+                            BlendMode.SRC_IN,
+                        )
+                    },
+                )
+            }
+            view.alpha = alpha * currentPresentationAlpha()
+        },
+        modifier = modifier.onSizeChanged { bounds = it },
+    )
+}
+
+private fun captureDrawableFrame(drawable: Drawable, maxPx: Int): Bitmap? {
+    val w = drawable.intrinsicWidth
+    val h = drawable.intrinsicHeight
+    if (w <= 0 || h <= 0 || maxPx <= 0) return null
+    val scale = (maxPx.toFloat() / maxOf(w, h)).coerceAtMost(1f)
+    val bw = (w * scale).roundToInt().coerceAtLeast(1)
+    val bh = (h * scale).roundToInt().coerceAtLeast(1)
+    return runCatching {
+        val bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bitmap)
+        val prevBounds = drawable.copyBounds()
+        drawable.setBounds(0, 0, bw, bh)
+        drawable.draw(c)
+        drawable.bounds = prevBounds
+        bitmap
+    }.getOrNull()
+}
+
 internal fun newCanvasDecoder(context: Context): ExoPlayer {
+    val remoteFactory = CanvasCache.dataSourceFactory(OkHttpDataSource.Factory(Http.client))
     val player = ExoPlayer.Builder(context)
         .setMediaSourceFactory(
-            DefaultMediaSourceFactory(CanvasCache.dataSourceFactory(OkHttpDataSource.Factory(Http.client))),
+            DefaultMediaSourceFactory(DefaultDataSource.Factory(context, remoteFactory)),
         )
         .build()
     try {

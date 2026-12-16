@@ -2542,9 +2542,10 @@ class PlaybackService : MediaLibraryService() {
             val song = item.toSong()
             // Canvas resolution is independent of still-art extraction and decoding.
             launch {
+                val isLocal = song.localUri != null || song.localPath != null
                 if (allowsAutoMixArtwork(coverGeneration) &&
                     AppSettings.animatedCanvas.value &&
-                    (AppSettings.meteredConnection.value != true || AppSettings.canvasOverCellular.value)
+                    (isLocal || AppSettings.meteredConnection.value != true || AppSettings.canvasOverCellular.value)
                 ) {
                     // The repository handles provider settings and caches both hits and settled misses.
                     CanvasRepository.canvasFor(song)
