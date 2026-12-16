@@ -191,6 +191,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import com.music.bitchord.playback.karaoke.KaraokeMasks
 import com.music.bitchord.playback.karaoke.TrackMasks
+import com.music.bitchord.playback.karaoke.VocalTrackMasks
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -828,6 +829,7 @@ class PlaybackService : MediaLibraryService() {
     private val karaokeB = KaraokeProcessor()
     private val karaokeMasks by lazy { KaraokeMasks(this) }
     private var karaokeTrack: TrackMasks? = null
+    private var karaokeVocalTrack: VocalTrackMasks? = null
     private var karaokeSilentTicks = 0
     private var loudnessRetryJob: Job? = null
 
@@ -876,10 +878,14 @@ class PlaybackService : MediaLibraryService() {
         val spare = if (active === karaokeA) karaokeB else karaokeA
         spare.enabled = false
         spare.setSources(null, null)
+        spare.setVocalSources(null, null)
         active.enabled = on
         if (!on) {
             active.setSources(null, null)
+            active.setVocalSources(null, null)
+            active.allowCenterFallback = false
             karaokeTrack = null
+            karaokeVocalTrack = null
             karaokeSongId = null
             karaokeMasks.stop()
             return
@@ -887,11 +893,25 @@ class PlaybackService : MediaLibraryService() {
         val item = exoPlayer.currentMediaItem
         if (karaokeSongId == null) karaokeSongId = item?.mediaId
         active.levels = AppSettings.karaokeMix.value.stemLevels()
-        // Nothing for the next track: Karaoke goes off when it starts (see karaokeSongId),
-        // and its stems are the expensive part of the whole feature.
-        val (current, upcoming) = karaokeMasks.follow(item?.karaokeItem(exoPlayer.duration), null)
-        karaokeTrack = current
-        active.setSources(current, upcoming)
+        val useFourStem = AppSettings.karaokeFourStem.value &&
+            com.music.bitchord.playback.karaoke.KaraokeDevice.fourStemMayRun
+        active.fourStemMode = useFourStem
+        if (useFourStem) {
+            active.allowCenterFallback = false
+            val (current, upcoming) = karaokeMasks.follow(item?.karaokeItem(exoPlayer.duration), null)
+            karaokeTrack = current
+            karaokeVocalTrack = null
+            active.setSources(current, upcoming)
+            active.setVocalSources(null, null)
+        } else {
+            val (current, upcoming) = karaokeMasks.followVocal(item?.karaokeItem(exoPlayer.duration), null)
+            karaokeVocalTrack = current
+            karaokeTrack = null
+            active.setSources(null, null)
+            active.setVocalSources(current, upcoming)
+            active.allowCenterFallback = current?.usingFallback == true ||
+                !com.music.bitchord.playback.karaoke.KaraokeDevice.mayRunVocalModel
+        }
     }
 
     /**
@@ -920,13 +940,22 @@ class PlaybackService : MediaLibraryService() {
     private fun publishKaraoke() {
         val exoPlayer = player ?: return
         val track = karaokeTrack
-        track?.playheadAt(exoPlayer.currentPosition / 1000.0)
+        val vocalTrack = karaokeVocalTrack
+        val posSeconds = exoPlayer.currentPosition / 1000.0
+        track?.playheadAt(posSeconds)
+        vocalTrack?.playheadAt(posSeconds)
+        if (!activeKaraoke().fourStemMode) {
+            activeKaraoke().allowCenterFallback = vocalTrack?.usingFallback == true ||
+                !com.music.bitchord.playback.karaoke.KaraokeDevice.mayRunVocalModel
+        }
         // A tick or two of grace: the stage only reports once audio has been through it.
         karaokeSilentTicks = if (exoPlayer.isPlaying && !activeKaraoke().running) karaokeSilentTicks + 1 else 0
+        val hasFailed = track?.failed == true || vocalTrack?.failed == true
+        val isReady = track?.ready == true || vocalTrack?.ready == true || activeKaraoke().allowCenterFallback
         AppSettings.karaokeStatus.value = when {
-            track?.failed == true -> KaraokeStatus.Failed
+            hasFailed -> KaraokeStatus.Failed
             karaokeSilentTicks > 2 -> KaraokeStatus.NotOnThisOutput
-            track?.ready == true && !karaokeMasks.awaitingModel -> KaraokeStatus.Singing
+            isReady && (!karaokeMasks.awaitingModel || activeKaraoke().allowCenterFallback) -> KaraokeStatus.Singing
             else -> KaraokeStatus.Preparing
         }
     }
@@ -1078,16 +1107,8 @@ class PlaybackService : MediaLibraryService() {
         WearBridge.createSpeaker(this, scope, localPlayer = { player }, onChanged = { publishWidgetState() })
     }
 
-    /**
-     * The BitChord desktop app on the same network as the speaker — Cast's
-     * model again, over BitChord Connect. See [com.music.bitchord.connect.PcSpeaker].
-     */
-    private val pcSpeaker by lazy {
-        com.music.bitchord.connect.LanConnect.createSpeaker(localPlayer = { player }, onChanged = { publishWidgetState() })
-    }
-
     /** Every remote speaker, as the one the session player reports. */
-    private val speakers by lazy { Speakers(listOf(castPlayback, watchSpeaker, pcSpeaker)) }
+    private val speakers by lazy { Speakers(listOf(castPlayback, watchSpeaker)) }
 
     /**
      * Binds playback to a Listen Together party, when there is one.
@@ -1485,6 +1506,10 @@ class PlaybackService : MediaLibraryService() {
             val exoPlayer = player ?: return
             if (state == Player.STATE_ENDED) {
                 SleepTimer.cancel()
+                val completedSong = listenBrainzSong ?: exoPlayer.currentMediaItem?.toSong()
+                if (completedSong != null) {
+                    com.music.bitchord.data.personalmix.PersonalMixStore.recordCompleted(completedSong)
+                }
                 // The queue ran dry, so no transition will ever close the last
                 // track out. Without this its history entry keeps whatever
                 // watchtime the 30-second sampler happened to have reported and
@@ -1768,14 +1793,15 @@ class PlaybackService : MediaLibraryService() {
         // Karaoke on and off, its slider, and the lyrics view's word on the track; while
         // on, the masks are kept ahead of the playhead and the button told what is happening.
         scope.launch {
-            combine(AppSettings.karaokeEnabled, AppSettings.karaokeMix) { _, _ -> }.collectLatest {
-                syncKaraoke()
-                while (AppSettings.karaokeEnabled.value) {
-                    publishKaraoke()
-                    delay(KARAOKE_TICK_MS)
+            combine(AppSettings.karaokeEnabled, AppSettings.karaokeMix, AppSettings.karaokeFourStem) { _, _, _ -> }
+                .collectLatest {
+                    syncKaraoke()
+                    while (AppSettings.karaokeEnabled.value) {
+                        publishKaraoke()
+                        delay(KARAOKE_TICK_MS)
+                    }
+                    AppSettings.karaokeStatus.value = KaraokeStatus.Off
                 }
-                AppSettings.karaokeStatus.value = KaraokeStatus.Off
-            }
         }
         // A phone found too slow for Karaoke on its first song: off, and the button says why.
         scope.launch {
@@ -2057,6 +2083,17 @@ class PlaybackService : MediaLibraryService() {
                     .setHttpRequestHeaders(serving.headers)
                     .build()
             }
+            val rawTarget = SourceResolver.targetIn(dataSpec.uri)
+            val audioSong = runBlocking(about) { resolveAudioSongVersion(videoId, rawTarget) }
+            val effectiveTarget = audioSong?.let { TrackMatcher.targetOf(it) } ?: rawTarget
+            val effectiveVideoId = audioSong?.videoId ?: videoId
+            if (audioSong != null) {
+                TrackLog.d(
+                    "BitChord",
+                    "replacing video stream for '$videoId' ('${rawTarget.title}') with official audio song '${audioSong.title}' (${audioSong.videoId})",
+                    about = videoId,
+                )
+            }
             // A track queued from YouTube may be held by a source the user
             // ranked above it — see [SourceResolver.substituteForYouTube] and
             // [raceYouTubeOrModule]. Only worth the extra lookup when
@@ -2065,7 +2102,7 @@ class PlaybackService : MediaLibraryService() {
             if (!SourceResolver.canSubstituteForYouTube()) {
                 val streamUrl = try {
                     runBlocking(about) {
-                        withTimeout(RESOLVE_TIMEOUT_MS) { StreamResolver.resolve(videoId) }
+                        withTimeout(RESOLVE_TIMEOUT_MS) { StreamResolver.resolve(effectiveVideoId) }
                     }
                 } catch (e: TimeoutCancellationException) {
                     throw java.io.IOException("Stream resolution timed out for $videoId", e)
@@ -2101,7 +2138,7 @@ class PlaybackService : MediaLibraryService() {
             if (AudioCache.heldByYouTube(dataSpec.key ?: AudioCache.cacheKeyOf(dataSpec.uri))) {
                 val streamUrl = try {
                     runBlocking(about) {
-                        withTimeout(RESOLVE_TIMEOUT_MS) { StreamResolver.resolve(videoId) }
+                        withTimeout(RESOLVE_TIMEOUT_MS) { StreamResolver.resolve(effectiveVideoId) }
                     }
                 } catch (e: TimeoutCancellationException) {
                     throw java.io.IOException("Stream resolution timed out for $videoId", e)
@@ -2112,7 +2149,7 @@ class PlaybackService : MediaLibraryService() {
                 if (QualityUpgrade.couldStillUpgrade(videoId, dataSpec.uri)) {
                     val pending = QualityUpgrade.settledForLess(
                         mediaId = videoId,
-                        target = SourceResolver.targetIn(dataSpec.uri),
+                        target = effectiveTarget,
                         playing = NerdStats.pickedBitrateKbps(videoId)?.let { StreamFormat(kbps = it) },
                     )
                     if (!pending) NerdStats.onLosslessRaceEnd(videoId)
@@ -2125,7 +2162,8 @@ class PlaybackService : MediaLibraryService() {
             val won = runBlocking(about) {
                 resolveWithModulePriority(
                     videoId = videoId,
-                    target = SourceResolver.targetIn(dataSpec.uri),
+                    target = effectiveTarget,
+                    effectiveVideoId = effectiveVideoId,
                 )
             }
             when (won) {
@@ -2214,8 +2252,12 @@ class PlaybackService : MediaLibraryService() {
         val playbackDataSourceFactory = SmbDataSource.RoutingFactory(
             DefaultDataSource.Factory(this, resolvingFactory(reopenManifests = true)),
         )
+        // Local-first sits *outside* the cache, so a downloaded file is swapped
+        // in before [AudioCache.playbackFactory] chooses between the cache and
+        // the plain upstream.
+        val playbackFactory = LocalFirstDataSource.Factory(AudioCache.playbackFactory(playbackDataSourceFactory))
         mediaSourceFactory = DefaultMediaSourceFactory(
-            MusicOnlyPlayback.holdingFactory(AudioCache.playbackFactory(playbackDataSourceFactory)),
+            playbackFactory,
             DsdExtractorsFactory(),
         )
             .setLoadErrorHandlingPolicy(PermanentAwareLoadErrorPolicy())
@@ -2637,7 +2679,8 @@ class PlaybackService : MediaLibraryService() {
         val song = item.toSong()
         return kotlinx.coroutines.withTimeoutOrNull(LOOP_MIX_LYRICS_TIMEOUT_MS) {
             // Only timed lines say when a loop is sung; the file's plain words can't.
-            song.localUri?.let { EmbeddedLyrics.forUri(this@PlaybackService, it) }
+            (song.localUri ?: resolveLocalUri(song.videoId, item)?.toString())
+                ?.let { EmbeddedLyrics.forUri(this@PlaybackService, it, song.localPath) }
                 ?.takeIf(EmbeddedLyrics::isSynced)
                 ?: LyricsRepository.lyrics(
                     videoId = song.videoId,
@@ -4629,13 +4672,11 @@ class PlaybackService : MediaLibraryService() {
         // Match the player UI: update both surfaces immediately, then reconcile
         // the optimistic state with YouTube in the background.
         LikeState.set(videoId, target)
-        com.music.bitchord.connect.LanConnect.announceLike(videoId, target)
         refreshCustomLayouts()
         favoriteActionJob = scope.launch {
             YtMusicRepository.rate(videoId, target)
                 .onFailure {
                     LikeState.set(videoId, previous)
-                    com.music.bitchord.connect.LanConnect.announceLike(videoId, previous)
                     refreshCustomLayouts()
                     TrackLog.w("BitChord", "notification favorite failed: ${it.message}", about = videoId)
                 }
@@ -4995,6 +5036,11 @@ class PlaybackService : MediaLibraryService() {
             if (!resonanceAlreadyCounted(prevStart)) {
                 submitResonanceFinished(prevSong, prevStart, listenBrainzDurationMs)
             }
+        }
+        val prevDurationSec = (listenBrainzDurationMs ?: exoPlayer.duration.takeIf { it > 0 })?.let { it / 1000 }
+        val completedListen = ended || (prevDurationSec != null && prevDurationSec > 20 && lastPositionSeconds >= (prevDurationSec * 0.85).toLong())
+        if (prevSong != null && completedListen) {
+            com.music.bitchord.data.personalmix.PersonalMixStore.recordCompleted(prevSong)
         }
         listenBrainzSong = newSong
         listenBrainzStartMs = if (exoPlayer.isPlaying) System.currentTimeMillis() else 0L
@@ -5775,6 +5821,7 @@ class PlaybackService : MediaLibraryService() {
     private fun lookForBetterCopy(player: ExoPlayer) {
         val item = player.currentMediaItem ?: return
         val mediaId = item.mediaId
+        if (com.music.bitchord.download.Downloads.localPlaybackUri(mediaId) != null) return
         val uri = item.localConfiguration?.uri
         val alreadyPending = QualityUpgrade.isPending(mediaId)
         val shelved = QualityUpgrade.shelvedFor(mediaId)
@@ -5965,7 +6012,9 @@ class PlaybackService : MediaLibraryService() {
         val videoId = uri.getQueryParameter("v") ?: return false
         val downloaded = com.music.bitchord.download.Downloads.savedUri(this, videoId) != null
         if (downloaded) return false
-        val target = SourceResolver.targetIn(uri)
+        val rawTarget = SourceResolver.targetIn(uri)
+        val audioSong = resolveAudioSongVersion(videoId, rawTarget)
+        val target = audioSong?.let { TrackMatcher.targetOf(it) } ?: rawTarget
         val expectedSec = target.durationSec
         if (TrackMatcher.isSevereMismatch(expectedSec, durationSec)) {
             TrackLog.w(
@@ -6744,9 +6793,40 @@ class PlaybackService : MediaLibraryService() {
      * break in the audio, in exchange for the listener hearing something now
      * rather than waiting in silence for the good copy.
      */
+    /**
+     * Resolves a video-only track to its official audio release on YouTube Music
+     * if [AppSettings.autoReplaceVideoWithAudio] is enabled.
+     */
+    private suspend fun resolveAudioSongVersion(
+        videoId: String,
+        target: TrackMatcher.Target,
+    ): com.music.bitchord.data.model.Song? {
+        if (!AppSettings.autoReplaceVideoWithAudio.value) return null
+        if (!target.isVideo) return null
+        if (target.title.isBlank()) return null
+        if (OriginalVersion.isPinned(videoId)) return null
+        val cached = com.music.bitchord.data.YtMusicRepository.cachedAudioVersion(videoId)
+        if (cached != null) {
+            return if (cached.videoId != videoId && !cached.isVideo) cached else null
+        }
+        val videoSong = com.music.bitchord.data.model.Song(
+            videoId = videoId,
+            title = target.title,
+            artist = target.artist,
+            thumbnailUrl = null,
+            durationText = target.durationSec?.let { sec -> "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}" },
+            albumName = target.album,
+            isExplicit = target.isExplicit,
+            isVideo = true,
+        )
+        val resolved = runCatching { com.music.bitchord.data.YtMusicRepository.resolveAudio(videoSong) }.getOrNull()
+        return if (resolved != null && resolved.videoId != videoId && !resolved.isVideo) resolved else null
+    }
+
     private suspend fun resolveWithModulePriority(
         videoId: String,
         target: TrackMatcher.Target,
+        effectiveVideoId: String = videoId,
     ): Resolved {
         // A substitute already broke this track once — see
         // [StreamChoice.refuseSubstitutes]. Racing the modules again would find
@@ -6757,9 +6837,9 @@ class PlaybackService : MediaLibraryService() {
         // handing over the search that just cost three attempts would only
         // schedule a fourth.
         if (StreamChoice.substitutesRefused(videoId)) {
-            return Resolved.YouTube(StreamResolver.resolve(videoId))
+            return Resolved.YouTube(StreamResolver.resolve(effectiveVideoId))
         }
-        if (DirectSourceGate.isActive()) return resolveDirect(videoId, target)
+        if (DirectSourceGate.isActive()) return resolveDirect(videoId, target, effectiveVideoId)
         NerdStats.onLosslessRaceStart(videoId)
         // Both legs are parented to the service's scope rather than to the
         // caller, so neither inherits whose track this is — see
@@ -6774,7 +6854,7 @@ class PlaybackService : MediaLibraryService() {
         // that need it, and an async that fails without ever being awaited is
         // an unhandled exception in this service's scope.
         val fallback = scope.async(Dispatchers.IO + TrackLog.about(videoId)) {
-            runCatching { StreamResolver.resolve(videoId) }
+            runCatching { StreamResolver.resolve(effectiveVideoId) }
         }
 
         // First past the post. A null because [lookup] won is a module miss; a
@@ -6898,7 +6978,11 @@ class PlaybackService : MediaLibraryService() {
      * The playback data source requests a typed reopen for a manifest before
      * making the first media request.
      */
-    private suspend fun resolveDirect(videoId: String, target: TrackMatcher.Target): Resolved {
+    private suspend fun resolveDirect(
+        videoId: String,
+        target: TrackMatcher.Target,
+        effectiveVideoId: String = videoId,
+    ): Resolved {
         val direct = runCatching { DirectSourceGate.lookup(videoId, target) }
             .onFailure { if (it is CancellationException) throw it }
             .getOrNull()
@@ -6915,7 +6999,7 @@ class PlaybackService : MediaLibraryService() {
             about = videoId,
         )
         val url = try {
-            StreamResolver.resolve(videoId)
+            StreamResolver.resolve(effectiveVideoId)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             // YouTube cannot serve it, so a lookup still running is all that
@@ -9345,7 +9429,6 @@ class PlaybackService : MediaLibraryService() {
         queueUndoMutationSettled = null
         WearBridge.attachStreams(null)
         WearBridge.releaseSpeaker()
-        com.music.bitchord.connect.LanConnect.releaseSpeaker()
         // Let go of the receiver's player but leave its session alone: a
         // service that idles out while casting is not the listener choosing to
         // stop, and the next one picks the session up where it was.
@@ -9475,7 +9558,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun loadLyricsForCurrentTrack() {
-        val currentSong = player?.currentMediaItem?.toSong() ?: run {
+        val currentMediaItem = player?.currentMediaItem
+        val currentSong = currentMediaItem?.toSong() ?: run {
             serviceLyrics = null
             stopLyricsTicker()
             return
@@ -9492,7 +9576,10 @@ class PlaybackService : MediaLibraryService() {
         serviceLyricsJob?.cancel()
         serviceLyricsJob = scope.launch(Dispatchers.IO) {
             val localUri = currentSong.localUri
-            val embedded = localUri?.let { EmbeddedLyrics.forUri(this@PlaybackService, it) }
+                ?: resolveLocalUri(currentSong.videoId, currentMediaItem)?.toString()
+            val embedded = if (localUri != null) {
+                EmbeddedLyrics.forUri(this@PlaybackService, localUri, currentSong.localPath)
+            } else null
             // The file's plain words don't end the lookup: a source may have
             // them synced, which is all a lock-screen line can follow.
             var lines: List<LyricLine>? = embedded?.takeIf(EmbeddedLyrics::isSynced)

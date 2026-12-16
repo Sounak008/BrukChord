@@ -73,14 +73,20 @@ object AutomixModels {
         "2b7ea1b451dc18a4c51d25ffbd4e4b3d4570bd9a1798425ba421f05b29abede5",
     )
     private val AUTOMIX = listOf(BEAT, VOCALS)
-    private val KARAOKE = listOf(STEMS)
-    private val EVERY = AUTOMIX + KARAOKE
+    private val KARAOKE_VOCAL = listOf(VOCALS)
+    private val KARAOKE_FOUR_STEM = listOf(STEMS)
+    private val EVERY = AUTOMIX + KARAOKE_FOUR_STEM
 
-    /** The models this phone has a use for: Karaoke's only once it is on in Settings, and only where it may run. */
-    private fun wanted(): List<Model> =
-        if (com.music.bitchord.data.settings.AppSettings.karaokeFeature.value &&
-            com.music.bitchord.playback.karaoke.KaraokeDevice.mayRun
-        ) EVERY else AUTOMIX
+    /** The models this phone has a use for: lightweight vocals when Karaoke/Automix is enabled, plus 4-stem when opted in on 5 GB+ devices. */
+    private fun wanted(): List<Model> = buildList {
+        addAll(AUTOMIX)
+        if (AppSettings.karaokeFeature.value &&
+            AppSettings.karaokeFourStem.value &&
+            com.music.bitchord.playback.karaoke.KaraokeDevice.fourStemMayRun
+        ) {
+            addAll(KARAOKE_FOUR_STEM)
+        }
+    }
 
     /** The wanted models together, for the settings line that says what is being fetched. */
     val totalBytes: Long get() = wanted().sumOf { it.bytes }
@@ -142,24 +148,39 @@ object AutomixModels {
     fun path(model: Model): String {
         val file = fileFor(model) ?: throw FileNotFoundException("AutomixModels.install was never called")
         if (isPresent(model)) return file.absolutePath
-        request(if (model in KARAOKE) KARAOKE else AUTOMIX, force = false)
+        val batch = when {
+            model == STEMS -> KARAOKE_FOUR_STEM
+            model == VOCALS && !AppSettings.smartFadeEnabled.value -> KARAOKE_VOCAL
+            else -> AUTOMIX
+        }
+        request(batch, force = false)
         throw FileNotFoundException("${model.fileName} has not been downloaded yet")
     }
+
+    /** True when [model] is already on disk with the expected byte size. */
+    fun isDownloaded(model: Model): Boolean = isPresent(model)
 
     /** Settings' Download / Retry: fetch whatever is missing now, whether or not Automix is on. */
     fun download() = request(wanted(), force = true)
 
-    /** Karaoke switched on: its model now, whatever a recent failure says. */
-    fun downloadKaraoke() = request(KARAOKE, force = true)
+    /** Karaoke switched on: fetch only the selected engine's model now, whatever a recent failure says. */
+    fun downloadKaraoke(fourStem: Boolean = AppSettings.karaokeFourStem.value) {
+        val target = if (fourStem && com.music.bitchord.playback.karaoke.KaraokeDevice.fourStemMayRun) {
+            KARAOKE_FOUR_STEM
+        } else {
+            KARAOKE_VOCAL
+        }
+        request(target, force = true)
+    }
 
     /**
-     * Karaoke's model only, once this phone has turned out too slow for it: the space
+     * 4-stem Karaoke's model only, once this phone has turned out too slow for it: the space
      * goes back and nothing fetches it again. Left alone while a download is running.
      */
     fun deleteKaraoke() {
         synchronized(lock) {
             if (job?.isActive == true) return
-            deleteFiles(KARAOKE)
+            deleteFiles(KARAOKE_FOUR_STEM)
             settle()
         }
     }

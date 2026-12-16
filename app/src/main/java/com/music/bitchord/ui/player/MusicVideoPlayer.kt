@@ -148,6 +148,9 @@ object MusicVideoEngine {
         scope.launch {
             AppSettings.preferMusicOnly.drop(1).collect { refresh() }
         }
+        scope.launch {
+            MusicOnlyPlayback.pictureChanges.drop(1).collect { refresh() }
+        }
     }
 
     private val _shownVideoId = MutableStateFlow<String?>(null)
@@ -413,6 +416,14 @@ object MusicVideoEngine {
                 throw e
             } catch (e: StreamResolveException) {
                 TrackLog.w(TAG, "video: no picture (${e.reason}): ${e.message}", about = videoId)
+                e.diagnostics?.let { d ->
+                    d.attempts.forEach { a ->
+                        TrackLog.w(TAG, "video: ${a.profileId} (${a.clientName}): ${a.outcome}", about = videoId)
+                    }
+                    if (d.attempts.isEmpty()) {
+                        TrackLog.w(TAG, "video: no client attempts recorded", about = videoId)
+                    }
+                }
                 if (loadedId != videoId) return@launch
                 loadedId = null
                 // Settled until something changes it: the age gate by a sign-in

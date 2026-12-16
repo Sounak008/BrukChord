@@ -6,23 +6,21 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.util.Log
 import com.music.bitchord.BuildConfig
+import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.playback.smart.AutomixModels
+import com.music.bitchord.playback.smart.VocalSpectrogram
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Whether this phone can run Karaoke: the stem separator ([StemSeparator]) works a 7.8 s
- * segment of a song ahead of the playhead in ~0.85 GB, and has to stay ahead of playback.
- * A flagship does that with room to spare; a mid-range phone usually can't keep up, and a
- * phone with little memory would have the app killed under it.
+ * Capability and runtime benchmark verdicts for Karaoke's two engines:
  *
- * Two steps. A phone short of memory or cores is turned away at once ([mayRun]), before
- * its user downloads a model it can't use. Any other phone is timed on the first full
- * window it works out ([record]): one that prepares song faster than [MIN_SPEED] times
- * real time passes, a slower one is told Karaoke needs a faster phone and its model is
- * deleted. The verdict is kept until the app is updated, since a new version may run the
- * model faster.
+ * 1. Lightweight vocal-only mode (default): runs `vocals_umxhq_int8.onnx` (~9 MB) via
+ *    [VocalTracker.mask], with automatic real-time Mid-Side center-channel DSP fallback on low-end
+ *    or 32-bit devices or if ONNX inference falls behind, so default Karaoke works on all phones.
+ * 2. Optional 4-stem mode ([AppSettings.karaokeFourStem]): runs `stems_scnet_q8.onnx` (~26.8 MB)
+ *    with a 5 GB RAM cap ([MIN_FOUR_STEM_MEMORY_BYTES]) and runtime speed verification ([record]).
  */
 object KaraokeDevice {
     enum class Verdict { Unknown, Capable, TooSlow }
@@ -30,12 +28,26 @@ object KaraokeDevice {
     private val _verdict = MutableStateFlow(Verdict.Unknown)
     val verdict: StateFlow<Verdict> = _verdict.asStateFlow()
 
-    /** Karaoke is out of reach here: too little memory or too few cores, or timed too slow. */
+    private val _vocalVerdict = MutableStateFlow(Verdict.Unknown)
+    val vocalVerdict: StateFlow<Verdict> = _vocalVerdict.asStateFlow()
+
+    private val _fourStemUnsupported = MutableStateFlow(false)
+    val fourStemUnsupported: StateFlow<Boolean> = _fourStemUnsupported.asStateFlow()
+
+    /** Out of reach for the currently active engine: always false in lightweight vocal-only mode. */
     private val _unsupported = MutableStateFlow(false)
     val unsupported: StateFlow<Boolean> = _unsupported.asStateFlow()
 
-    /** Whether this phone may try Karaoke at all; settles at [install], false until then. */
-    @Volatile var mayRun = false
+    /** Always true: default vocal-only mode uses lightweight ONNX or automatic DSP fallback. */
+    @Volatile var mayRun = true
+        private set
+
+    /** Whether this 5 GB+ 64-bit phone may attempt optional 4-stem separation. */
+    @Volatile var fourStemMayRun = false
+        private set
+
+    /** Whether lightweight ONNX vocal separation may run (otherwise DSP center cut runs). */
+    @Volatile var mayRunVocalModel = false
         private set
 
     private var prefs: SharedPreferences? = null
@@ -43,40 +55,71 @@ object KaraokeDevice {
     fun install(context: Context) {
         val manager = context.getSystemService(ActivityManager::class.java)
         val memory = ActivityManager.MemoryInfo().also { manager?.getMemoryInfo(it) }
-        mayRun = manager != null &&
+        val cores = Runtime.getRuntime().availableProcessors()
+        val has64Bit = Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
+        mayRun = true
+        mayRunVocalModel = manager != null && !manager.isLowRamDevice && has64Bit && VocalSpectrogram.available
+        fourStemMayRun = manager != null &&
             !manager.isLowRamDevice &&
-            memory.totalMem >= MIN_MEMORY_BYTES &&
-            Runtime.getRuntime().availableProcessors() >= MIN_CORES &&
-            Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
+            memory.totalMem >= MIN_FOUR_STEM_MEMORY_BYTES &&
+            cores >= MIN_FOUR_STEM_CORES &&
+            has64Bit
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).also { prefs = it }
-        // Timed again when the app or the model changes: either may run faster.
-        val timedHere = stored.getInt(KEY_VERSION, -1) == BuildConfig.VERSION_CODE &&
+        val fourStemTimed = stored.getInt(KEY_VERSION, -1) == BuildConfig.VERSION_CODE &&
             stored.getString(KEY_MODEL, null) == AutomixModels.STEMS.fileName
-        _verdict.value = if (timedHere) {
+        _verdict.value = if (fourStemTimed) {
             Verdict.entries.getOrNull(stored.getInt(KEY_VERDICT, 0)) ?: Verdict.Unknown
         } else {
             Verdict.Unknown
         }
-        _unsupported.value = !mayRun || _verdict.value == Verdict.TooSlow
-        Log.i(TAG, "memory ${memory.totalMem / 1_000_000} MB, ${Runtime.getRuntime().availableProcessors()} cores: " +
-            "may run $mayRun, verdict ${_verdict.value}")
+        val vocalTimed = stored.getInt(KEY_VOCAL_VERSION, -1) == BuildConfig.VERSION_CODE &&
+            stored.getString(KEY_VOCAL_MODEL, null) == AutomixModels.VOCALS.fileName
+        _vocalVerdict.value = if (vocalTimed) {
+            Verdict.entries.getOrNull(stored.getInt(KEY_VOCAL_VERDICT, 0)) ?: Verdict.Unknown
+        } else {
+            Verdict.Unknown
+        }
+        refreshUnsupported()
+        Log.i(
+            TAG,
+            "memory ${memory.totalMem / 1_000_000} MB, $cores cores, 64bit=$has64Bit: " +
+                "vocalModel=$mayRunVocalModel (${_vocalVerdict.value}), fourStem=$fourStemMayRun (${_verdict.value})",
+        )
     }
 
-    /**
-     * The first full window's timing: [audioSeconds] of song prepared in [millis]. Settles
-     * the verdict the first time; returns it.
-     */
+    fun refreshUnsupported() {
+        val fourStemBlocked = !fourStemMayRun || _verdict.value == Verdict.TooSlow
+        _fourStemUnsupported.value = fourStemBlocked
+        _unsupported.value = AppSettings.karaokeFourStem.value && fourStemBlocked
+    }
+
+    /** First full 4-stem window timing: [audioSeconds] prepared in [millis]. */
     fun record(audioSeconds: Double, millis: Long): Verdict {
         if (_verdict.value != Verdict.Unknown) return _verdict.value
         val speed = audioSeconds * 1000.0 / millis.coerceAtLeast(1)
-        val verdict = if (speed >= MIN_SPEED) Verdict.Capable else Verdict.TooSlow
-        Log.i(TAG, "separated ${"%.1f".format(audioSeconds)} s in $millis ms (${"%.2f".format(speed)}x): $verdict")
+        val verdict = if (speed >= MIN_FOUR_STEM_SPEED) Verdict.Capable else Verdict.TooSlow
+        Log.i(TAG, "4-stem separated ${"%.1f".format(audioSeconds)} s in $millis ms (${"%.2f".format(speed)}x): $verdict")
         _verdict.value = verdict
-        _unsupported.value = verdict == Verdict.TooSlow
+        refreshUnsupported()
         prefs?.edit()
             ?.putInt(KEY_VERDICT, verdict.ordinal)
             ?.putInt(KEY_VERSION, BuildConfig.VERSION_CODE)
             ?.putString(KEY_MODEL, AutomixModels.STEMS.fileName)
+            ?.apply()
+        return verdict
+    }
+
+    /** First full lightweight vocal window timing; TooSlow drops gracefully to DSP fallback. */
+    fun recordVocal(audioSeconds: Double, millis: Long): Verdict {
+        if (_vocalVerdict.value != Verdict.Unknown) return _vocalVerdict.value
+        val speed = audioSeconds * 1000.0 / millis.coerceAtLeast(1)
+        val verdict = if (speed >= MIN_VOCAL_SPEED) Verdict.Capable else Verdict.TooSlow
+        Log.i(TAG, "vocal model separated ${"%.1f".format(audioSeconds)} s in $millis ms (${"%.2f".format(speed)}x): $verdict")
+        _vocalVerdict.value = verdict
+        prefs?.edit()
+            ?.putInt(KEY_VOCAL_VERDICT, verdict.ordinal)
+            ?.putInt(KEY_VOCAL_VERSION, BuildConfig.VERSION_CODE)
+            ?.putString(KEY_VOCAL_MODEL, AutomixModels.VOCALS.fileName)
             ?.apply()
         return verdict
     }
@@ -86,16 +129,13 @@ object KaraokeDevice {
     private const val KEY_VERDICT = "verdict"
     private const val KEY_VERSION = "version"
     private const val KEY_MODEL = "model"
+    private const val KEY_VOCAL_VERDICT = "vocal_verdict"
+    private const val KEY_VOCAL_VERSION = "vocal_version"
+    private const val KEY_VOCAL_MODEL = "vocal_model"
 
-    /** An 8 GB phone reports a little under 8e9 bytes, what the system keeps for itself taken off. */
-    private const val MIN_MEMORY_BYTES = 7_000_000_000L
-    private const val MIN_CORES = 8
-
-    /**
-     * How much faster than playback Karaoke has to prepare song on its first, cool window.
-     * Minutes of it heat a phone up: a Galaxy S25 charging at the same time slowed to ~55%
-     * of its first window's speed. A phone has to stay above 1x through that, so its first
-     * window has to manage nearly twice playback.
-     */
-    private const val MIN_SPEED = 1.8
+    /** A 5 GB device reports ~4.5+ GB after kernel/GPU reservations; blocks <=4 GB RAM devices cleanly. */
+    private const val MIN_FOUR_STEM_MEMORY_BYTES = 4_500_000_000L
+    private const val MIN_FOUR_STEM_CORES = 6
+    private const val MIN_FOUR_STEM_SPEED = 1.4
+    private const val MIN_VOCAL_SPEED = 1.1
 }

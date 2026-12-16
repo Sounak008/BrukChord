@@ -77,10 +77,12 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
 
     override val settings: PlayerSettingsSource = object : PlayerSettingsSource {
         override val animatedCanvas get() = AppSettings.animatedCanvas
+        override val disableArtistVideo get() = AppSettings.disableArtistVideo
         override val audioQualityCellular get() = AppSettings.audioQualityCellular
         override val audioQualityWifi get() = AppSettings.audioQualityWifi
         override val canvasOverCellular get() = AppSettings.canvasOverCellular
         override val fullBleedArtwork get() = AppSettings.fullBleedArtwork
+        override val portraitCoverArt get() = AppSettings.portraitCoverArt
         override val showTotalDuration get() = AppSettings.showTotalDuration
         override val coloredSeekBar get() = AppSettings.coloredSeekBar
         override fun setColoredSeekBar(enabled: Boolean) = AppSettings.setColoredSeekBar(enabled)
@@ -88,6 +90,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val hideLyricsPreview get() = AppSettings.hideLyricsPreview
         override val showQueueHistory get() = AppSettings.showQueueHistory
         override val hideVolumeBar get() = AppSettings.hideVolumeBar
+        override val hidePlayerHandle get() = AppSettings.hidePlayerHandle
         override val hideStatusBar get() = AppSettings.hideStatusBarInPlayer
         override val lastPlayerScreen get() = AppSettings.lastPlayerScreen
         override val playerTheme get() = AppSettings.playerTheme
@@ -107,6 +110,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val showListenTogetherButton get() = AppSettings.showListenTogetherButton
         override val smartAnalysis get() = AppSettings.smartAnalysis
         override val automixDetail get() = AppSettings.automixDetail
+        override val automixCooling get() = AppSettings.automixCooling
         override val smartFadeEnabled get() = AppSettings.smartFadeEnabled
         override val autoMixArtwork get() = AppSettings.autoMixArtwork
         override val smartMixInProgress get() = AppSettings.smartMixInProgress
@@ -122,6 +126,18 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
 
         override fun setLastPlayerScreen(value: LastPlayerScreen) = AppSettings.setLastPlayerScreen(value)
         override fun setLyricsOffsetMs(value: Int) = AppSettings.setLyricsOffsetMs(value)
+        override val karaokeFeature get() = AppSettings.karaokeFeature
+        override val karaokeFourStem get() = AppSettings.karaokeFourStem
+        override val karaokeEnabled get() = AppSettings.karaokeEnabled
+        override val karaokeMix get() = AppSettings.karaokeMix
+        override val karaokeStatus get() = AppSettings.karaokeStatus
+        override val karaokeUnsupported get() = com.music.bitchord.playback.karaoke.KaraokeDevice.unsupported
+        override fun setKaraokeEnabled(on: Boolean) {
+            AppSettings.karaokeEnabled.value = on && AppSettings.karaokeFeature.value &&
+                !com.music.bitchord.playback.karaoke.KaraokeDevice.unsupported.value
+        }
+        override fun setKaraokeLevel(stem: com.music.bitchord.ui.player.KaraokeStem, value: Float) =
+            AppSettings.setKaraokeLevel(stem, value)
         override fun setMixViewOpen(open: Boolean) {
             AppSettings.mixViewOpen.value = open
         }

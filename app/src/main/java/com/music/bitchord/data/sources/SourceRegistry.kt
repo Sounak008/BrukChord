@@ -90,7 +90,7 @@ data class SourceConfig(
 
     /** Whether this source is shut out right now because it needs an output that isn't connected. */
     val awaitsLosslessOutput: Boolean
-        get() = checkValidLossless && !LosslessOutput.capable
+        get() = false
 
     /**
      * Whether this is an addon known to be out of date: its manifest doesn't
@@ -152,6 +152,12 @@ object SourceRegistry {
      * tracks instead of re-probing on every resolve.
      */
     private var instances: Map<String, MusicSource> = emptyMap()
+    private val readyLatch = java.util.concurrent.CountDownLatch(1)
+
+    fun awaitReady() {
+        if (::prefs.isInitialized) return
+        runCatching { readyLatch.await(5, java.util.concurrent.TimeUnit.SECONDS) }
+    }
 
     fun init(context: Context) {
         // Same repair and degradation as AuthStore; see EncryptedPrefs.
@@ -172,6 +178,7 @@ object SourceRegistry {
                 .putBoolean(KEY_JIOSAAVN_OPT_IN_V1, true)
                 .apply()
         }
+        readyLatch.countDown()
     }
 
     /**
@@ -233,6 +240,7 @@ object SourceRegistry {
      * apply no connection-quality ceiling — see [SourceResolver.forDownload].
      */
     fun active(): List<MusicSource> {
+        awaitReady()
         val unverified = AddonAuth.standingRefusal() != null
         return enabledConfigs(configs.value)
             // Not in the walk at all while it would be refused anyway: an addon

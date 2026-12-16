@@ -106,6 +106,7 @@ fun LyricsSourcesDialog(
                 .widthIn(min = ALERT_WIDTH, max = 320.dp)
                 .fillMaxWidth(0.88f)
                 .clip(shape)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = if (reduceDynamicBlur) 1f else 0.85f))
                 .then(
                     if (reduceDynamicBlur) {
                         Modifier.background(MaterialTheme.colorScheme.surface)

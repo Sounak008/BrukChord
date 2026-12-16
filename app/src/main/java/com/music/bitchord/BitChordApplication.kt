@@ -18,6 +18,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okhttp3.OkHttpClient
 import com.music.bitchord.auth.AuthStore
 import com.music.bitchord.data.DebugLog
+import com.music.bitchord.data.Http
 import com.music.bitchord.data.lyrics.LyricsTranslation
 import androidx.appcompat.app.AppCompatDelegate
 import com.music.bitchord.ui.player.AndroidPlayerHost
@@ -35,6 +36,7 @@ import com.music.bitchord.data.innertube.Innertube
 import com.music.bitchord.data.innertube.AndroidStreamHooks
 import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.scrobbling.LastFM
+import com.music.bitchord.data.scrobbling.ScrobbleRetry
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.SearchHistory
 import com.music.bitchord.data.sources.SourceRegistry
@@ -88,6 +90,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // underneath — settings, the Canvas decoder, outputs, the party.
         AndroidStreamHooks.installEarly()
         PlayerPlatform.install(AndroidPlayerHost(this))
+        com.music.bitchord.ui.screens.SpeedDialSetting.enabled = AppSettings.homeSpeedDial
+        com.music.bitchord.ui.screens.HomeRedesignSettings.showChips = AppSettings.showHomeChips
+        com.music.bitchord.ui.screens.HomeRedesignSettings.largeHeadings = AppSettings.homeRedesignHeadings
+        com.music.bitchord.ui.screens.HomeRedesignSettings.customizeLayout = AppSettings.customizeHomeEnabled
         com.music.bitchord.ui.AppUi.install(com.music.bitchord.ui.AndroidAppUiHost)
         // The shared data layer (lyrics, the YouTube Music client) logs to
         // logcat on debug builds only, as the app's own DebugLog always has.
@@ -137,6 +143,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             CanvasCache.init(this@BitChordApplication)
             AudioCache.init(this@BitChordApplication)
             Downloads.init(this@BitChordApplication)
+            CoroutineScope(Dispatchers.IO).launch {
+                Downloads.reclaimOrphanedPackages(this@BitChordApplication)
+                Downloads.reclaimOrphanedArtwork(this@BitChordApplication)
+            }
             ListeningStats.init(this@BitChordApplication)
             ArtistFacts.init(this@BitChordApplication)
             initLastfm()
@@ -161,9 +171,11 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             CoroutineScope(Dispatchers.IO).launch { Innertube.ensureSessionScope() }
         }
         AppSettings.init(this, authStore)
+        ScrobbleRetry.install(this)
         com.music.bitchord.data.home.HomeFeedCache.init(this)
         // After AppSettings: fetches Automix's models as soon as Automix is on,
         // rather than waiting for the first song it would mix.
+        com.music.bitchord.playback.karaoke.KaraokeDevice.install(this)
         com.music.bitchord.playback.smart.AutomixModels.install(this)
         // Restores the addon token, so the first search after a process restart
         // doesn't have to attest the device again.
@@ -187,6 +199,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             }
         }
         com.music.bitchord.data.presence.AndroidPresence.install(this)
+        ScrobbleRetry.flushAsync()
         val tAppEnd = SystemClock.elapsedRealtime()
         android.util.Log.i("BitChordStartup", "Application.onCreate end: elapsed=" + (tAppEnd - tAppStart) + "ms")
     }
@@ -200,7 +213,8 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
      * identifying agent. Anything else falls through to Coil's own fetchers.
      */
     private val coilHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        Http.transportClient.newBuilder()
+            .dispatcher(okhttp3.Dispatcher())
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()

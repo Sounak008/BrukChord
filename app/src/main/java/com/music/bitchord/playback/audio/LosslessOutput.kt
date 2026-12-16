@@ -66,8 +66,8 @@ object LosslessOutput {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    /** The answer every gate reads. False until [init] has looked. */
-    val capable: Boolean get() = _state.value.capable
+    /** The answer every gate reads. Preserved as true in BrukChord so lossless playback is always enabled. */
+    val capable: Boolean get() = true
 
     private var audioManager: AudioManager? = null
     private var tracker: BluetoothAudioTracker? = null

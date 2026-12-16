@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">BitChord</string>
+    <string name="app_name">BrukChord</string>
     <string name="playback_channel_name">Spelar nu</string>
     <string name="download_channel_name">Nedladdningar</string>
     <string name="download_channel_description">Låtar som sparas i din Musik-mapp</string>
@@ -53,7 +53,7 @@
     <string name="lyrics_offset">Textförskjutning</string>
     <string name="auto_liked">Gillade låtar</string>
     <string name="auto_login_title">Logga in på YouTube på din telefon</string>
-    <string name="auto_login_subtitle">Öppna BitChord på din telefon för att logga in</string>
+    <string name="auto_login_subtitle">Öppna BrukChord på din telefon för att logga in</string>
     <string name="auto_empty_recents_title">Inga senaste låtar</string>
     <string name="auto_empty_recents_subtitle">Låtar du spelar visas här</string>
     <string name="auto_empty_playlists_title">Inga spellistor tillgängliga</string>
@@ -146,10 +146,10 @@
     <string name="dolby_atmos_open_failed">Kunde inte öppna Dolby Atmos-inställningar</string>
     <string name="update_available">Uppdatering tillgänglig: v%1$s</string>
     <string name="software_update">Programuppdatering</string>
-    <string name="update_available_body">bitchord %1$s finns att ladda ner.</string>
-    <string name="update_downloading_body">Laddar ner bitchord %1$s…</string>
-    <string name="update_ready_body">bitchord %1$s är redo att installeras.</string>
-    <string name="update_failed_body">Kunde inte ladda ner bitchord %1$s.</string>
+    <string name="update_available_body">brukchord %1$s finns att ladda ner.</string>
+    <string name="update_downloading_body">Laddar ner brukchord %1$s…</string>
+    <string name="update_ready_body">brukchord %1$s är redo att installeras.</string>
+    <string name="update_failed_body">Kunde inte ladda ner brukchord %1$s.</string>
     <string name="download_now">Ladda ner nu</string>
     <string name="install_now">Installera nu</string>
     <string name="later">Senare</string>
@@ -167,7 +167,7 @@
     <string name="personalized_recommendations">Få personliga rekommendationer för dig</string>
     <string name="play_next">Spela nästa</string>
     <string name="queue">Kö</string>
-    <string name="source_unrecognised">BitChord kunde inte avgöra vad den länken är</string>
+    <string name="source_unrecognised">BrukChord kunde inte avgöra vad den länken är</string>
     <string name="source_already_added">Redan tillagd som %1$s</string>
     <string name="source_setup_required">Tryck för att slutföra konfigurationen</string>
     <string name="source_skipped_by_quality">Används inte på %1$s · kvaliteten är inställd på %2$s</string>
@@ -423,7 +423,7 @@
     <string name="activity_playing">Spelar</string>
     <string name="activity_watching">Tittar</string>
     <string name="add_addon">Lägg till ett tillägg</string>
-    <string name="add_addon_detail">Peka BitChord mot en tilläggsserver du hostar eller fått en länk till</string>
+    <string name="add_addon_detail">Peka BrukChord mot en tilläggsserver du hostar eller fått en länk till</string>
     <string name="add_to_queue">Lägg till i kö</string>
     <string name="after_this_song">Efter den här låten</string>
     <string name="always_on">Alltid på</string>
@@ -438,7 +438,6 @@
     <string name="translation_language_subtitle">Följer appspråket</string>
     <string name="search_languages">Sök språk</string>
     <string name="no_languages_match">Inga språk matchar</string>
-    <string name="connect_account_first">Anslut ett konto först</string>
     <string name="connected_presence_off">Ansluten, närvaro av</string>
     <string name="copy_log">Kopiera logg</string>
     <string name="couldnt_find">Kunde inte hitta %1$s</string>
@@ -621,7 +620,7 @@
     <string name="max_delay_subtitle">Maximal scrobble-fördröjning i sekunder</string>
     <string name="min_song_duration">Minsta låtlängd</string>
     <string name="min_song_duration_subtitle">Kortare låtar scrobblas inte</string>
-    <string name="addon_url_description">Klistra in tilläggets URL — antingen dess rot eller dess manifest.json. BitChord läser vad det kan söka och strömma, och ber det sedan om spår över vanlig HTTP.</string>
+    <string name="addon_url_description">Klistra in tilläggets URL — antingen dess rot eller dess manifest.json. BrukChord läser vad det kan söka och strömma, och ber det sedan om spår över vanlig HTTP.</string>
     <string name="monthly_listeners">%1$s månatliga lyssnare</string>
     <string name="name">Namn</string>
     <string name="no_playlists_yet">Inga spellistor ännu. Använd raden ovan för att skapa en.</string>
@@ -675,7 +674,7 @@
     <string name="sleep_timer_custom">Anpassad</string>
     <string name="start_sleep_timer">Starta timer</string>
     <string name="sources_no_lossless">Ingen aktiverad källa kan tillhandahålla förlustfritt ljud. Lägg till ett tillägg för att spela förlustfria filer utan omkodning.</string>
-    <string name="sources_order_footer">Om en källa saknar ett spår eller inte kan nås försöker BitChord med nästa. Källor ovanför YouTube kan ersätta dess inspelning när de returnerar en bättre version.</string>
+    <string name="sources_order_footer">Om en källa saknar ett spår eller inte kan nås försöker BrukChord med nästa. Källor ovanför YouTube kan ersätta dess inspelning när de returnerar en bättre version.</string>
     <string name="sources_order_header">Källor, testade i den här ordningen</string>
     <string name="sources_quality_capped">Den här anslutningen är inställd under Hög kvalitet, så strömmar omkodas för att passa den gränsen. Nedladdningar påverkas inte.</string>
     <string name="jiosaavn_mismatch_warning">Kan matcha fel version av en låt. Aktivera på egen risk.</string>
@@ -753,7 +752,7 @@
     <string name="replay_artist_focus">En artist</string>
     <string name="replay_artist_start">Hela månaden </string>
     <string name="replay_artist_start_week">Den här veckan </string>
-    <string name="replay_empty_description">Lyssna lite mer så förvandlar BitChord din historik till en Replay.</string>
+    <string name="replay_empty_description">Lyssna lite mer så förvandlar BrukChord din historik till en Replay.</string>
     <string name="replay_genre_end"> formade ditt sound.</string>
     <string name="replay_genre_focus">Dina genrer</string>
     <string name="replay_genre_start">Tillsammans </string>
@@ -825,7 +824,7 @@
     <string name="webdav_subtitle">Musik på din server</string>
     <string name="webdav_not_configured">Anslut en server under Källor</string>
     <string name="webdav_empty">Inga ljudfiler hittades på WebDAV-servern. Kontrollera URL:en under Inställningar.</string>
-    <string name="webdav_description">Peka BitChord mot en WebDAV-musikmapp — din Nextcloud Music-katalog eller valfri server som talar WebDAV.</string>
+    <string name="webdav_description">Peka BrukChord mot en WebDAV-musikmapp — din Nextcloud Music-katalog eller valfri server som talar WebDAV.</string>
     <string name="webdav_server_url">Server-URL</string>
     <string name="webdav_server_url_hint">https://cloud.example.com/remote.php/dav/files/user/Music</string>
     <string name="webdav_disconnect">Koppla från</string>
@@ -842,7 +841,7 @@
     <string name="smb_subtitle">Musik på en fildelning</string>
     <string name="smb_not_configured">Anslut en delning under Källor</string>
     <string name="smb_empty">Inga ljudfiler hittades på SMB-delningen. Kontrollera servern under Källor.</string>
-    <string name="smb_description">Peka BitChord mot en delad musikmapp — en NAS eller Windows-delning som talar SMB.</string>
+    <string name="smb_description">Peka BrukChord mot en delad musikmapp — en NAS eller Windows-delning som talar SMB.</string>
     <string name="smb_server_hint">nas.local eller 192.168.1.10:4445</string>
     <string name="smb_share_hint">Delningsnamn, t.ex. Music</string>
     <string name="smb_folder_hint">Mapp inuti delningen, t.ex. media/music (valfritt)</string>
@@ -965,7 +964,7 @@
     <string name="listen_together_code">Festkod</string>
     <string name="listen_together_code_footer">Läs upp den eller skicka den. O och I används inte, så ett “oh” är alltid en nolla.</string>
     <string name="copy_code">Kopiera kod</string>
-    <string name="listen_together_share_text">Lyssna med mig på BitChord — festkod %1$s</string>
+    <string name="listen_together_share_text">Lyssna med mig på BrukChord — festkod %1$s</string>
     <string name="listen_together_now_playing">Spelar nu</string>
     <string name="listen_together_nothing_playing">Inget spelas ännu</string>
     <string name="listen_together_listening">Lyssnar · %1$d av %2$d</string>
@@ -1048,13 +1047,13 @@
     <string name="bit_perfect_mode_dap_exclusive_subtitle">För musikspelare med egen DAC. Öppnar hörlurs- eller linjeutgången exklusivt vid varje spårs egen hastighet. Inte alla enheter beviljar exclusivt läge.</string>
     <string name="bit_perfect_requires_android_8_1">Kräver Android 8.1 eller senare</string>
     <string name="bit_perfect_mode_usb_direct">USB-DAC (direkt drivrutin)</string>
-    <string name="bit_perfect_mode_usb_direct_subtitle">BitChord driver DAC:en själv, på vilken Android-version som helst, och ställer in dess volym på DAC:en. Begär USB-behörighet. Kan bli mycket högre än normal utgång.</string>
+    <string name="bit_perfect_mode_usb_direct_subtitle">BrukChord driver DAC:en själv, på vilken Android-version som helst, och ställer in dess volym på DAC:en. Begär USB-behörighet. Kan bli mycket högre än normal utgång.</string>
     <string name="dac_volume">DAC-volym</string>
     <string name="dac_volume_subtitle">Ställs in på DAC:en själv; musiken skalas inte</string>
     <string name="usb_allow_fixed_volume">Tillåt DAC:er utan volymkontroll</string>
     <string name="usb_allow_fixed_volume_subtitle">Annars spelar en sådan DAC genom normal utgång</string>
     <string name="usb_allow_fixed_volume_confirm_title">Spela i full skala?</string>
-    <string name="usb_allow_fixed_volume_confirm_message">BitChord kan inte ställa in volymen på den här typen av DAC, så den spelar i full skala och bara DAC:ens egen ratt, om den har en, styr ljudstyrkan. Det kan bli farligt högt med känsliga hörlurar.</string>
+    <string name="usb_allow_fixed_volume_confirm_message">BrukChord kan inte ställa in volymen på den här typen av DAC, så den spelar i full skala och bara DAC:ens egen ratt, om den har en, styr ljudstyrkan. Det kan bli farligt högt med känsliga hörlurar.</string>
     <string name="convert_for_limited_dac">Konvertera för lägre-specade DAC:er</string>
     <string name="convert_for_limited_dac_subtitle">Konverterar spår över din DAC:s gräns till dess högsta format. Spår kan ta längre tid att starta och blir inte bitperfekta till originalet.</string>
     <string name="bit_perfect_confirm_title">Slå på bitperfekt utgång?</string>
@@ -1253,8 +1252,8 @@
     <string name="song_info_unavailable">Inte tillgängligt</string>
     <string name="song_info_error">En del information kunde inte laddas.</string>
     <string name="song_info_retry">Försök igen</string>
-    <!-- Settings: BitChord for Wear OS -->
-    <string name="wear_os_section">BitChord för Wear OS</string>
+    <!-- Settings: BrukChord for Wear OS -->
+    <string name="wear_os_section">BrukChord för Wear OS</string>
     <string name="wear_os_page_title">Wear OS</string>
     <string name="wear_os_your_watches">Dina klockor</string>
     <string name="wear_os_value_none">Ingen klocka</string>
@@ -1264,7 +1263,7 @@
     <string name="wear_os_no_watch">Ingen klocka ansluten</string>
     <string name="wear_os_no_watch_subtitle">Parkoppla en Wear OS-klocka med den här telefonen i dess följeslagarapp först.</string>
     <string name="wear_os_checking">Kontrollerar…</string>
-    <string name="wear_os_not_installed">BitChord finns inte på den här klockan</string>
+    <string name="wear_os_not_installed">BrukChord finns inte på den här klockan</string>
     <string name="wear_os_up_to_date">Uppdaterad · %1$s</string>
     <string name="wear_os_update_available">Uppdatering tillgänglig</string>
     <string name="wear_os_unknown">Installerad · kunde inte kontrollera versionen</string>
@@ -1281,7 +1280,7 @@
     <string name="wear_os_searching">Letar efter din klocka på Wi-Fi…</string>
     <string name="wear_os_found">Hittade din klocka</string>
     <string name="wear_os_pairing">Parkopplar…</string>
-    <string name="wear_os_installing">Installerar BitChord på din klocka…</string>
+    <string name="wear_os_installing">Installerar BrukChord på din klocka…</string>
     <string name="wear_os_installed">Installerad. Du kan stänga av Trådlös felsökning igen.</string>
     <string name="wear_os_failed">Det fungerade inte (%1$s). Kontrollera koden och försök igen.</string>
     <string name="wear_os_unsupported">Installation på en klocka kräver Android 11 eller senare på den här telefonen.</string>
@@ -1343,7 +1342,7 @@
         <item quantity="one">Tog bort %1$d låt</item>
         <item quantity="other">Tog bort %1$d låtar</item>
     </plurals>
-    <string name="lastfm_waiting_for_approval">Tillåt BitChord på Last.fm-sidan och kom sedan tillbaka hit. Det här slutförs av sig självt.</string>
+    <string name="lastfm_waiting_for_approval">Tillåt BrukChord på Last.fm-sidan och kom sedan tillbaka hit. Det här slutförs av sig självt.</string>
     <string name="lastfm_continue_in_browser">Fortsätt till Last.fm</string>
     <string name="lastfm_open_again">Öppna Last.fm igen</string>
     <string name="lastfm_sign_in_expired">Inloggningen har gått ut. Tryck på Fortsätt till Last.fm för att försöka igen.</string>
@@ -1385,7 +1384,7 @@
     <string name="karaoke_enable">Slå på</string>
     <string name="auto_party_leave_confirm">Tryck igen för att lämna</string>
     <string name="auto_local_permission_title">Tillåt åtkomst till musik på din telefon</string>
-    <string name="auto_local_permission_subtitle">Öppna BitChord på din telefon för att tillåta det</string>
+    <string name="auto_local_permission_subtitle">Öppna BrukChord på din telefon för att tillåta det</string>
     <string name="auto_party_ended">Festen har tagit slut</string>
     <string name="download_liked_songs">Ladda ner gillade låtar</string>
     <string name="download_liked_songs_subtitle">Laddar ner din Gillad musik och varje låt du gillar från och med nu</string>
@@ -1522,7 +1521,7 @@
     <string name="replay_year_unmute">Slå på ljudet för berättelsen</string>
     <string name="network">Nätverk</string>
     <string name="proxy">Proxy</string>
-    <string name="proxy_subtitle">Dirigera BitChord via en HTTP-, HTTPS- eller SOCKS5-proxy.</string>
+    <string name="proxy_subtitle">Dirigera BrukChord via en HTTP-, HTTPS- eller SOCKS5-proxy.</string>
     <string name="proxy_off">Av - använder en direktanslutning</string>
     <string name="proxy_not_configured">Aktiverad, men ingen slutpunkt är angiven</string>
     <string name="proxy_on">På</string>
@@ -1574,33 +1573,16 @@
     <string name="disable_artist_video_subtitle">Visar ett stillbildsfoto i stället för loopvideon på artistsidor och bland toppvalen på Hem</string>
     <string name="keep_screen_on">Håll skärmen på</string>
     <string name="keep_screen_on_subtitle">Håller skärmen vaken medan Spelas nu är öppen; enhetens skärmtimeout ändras inte</string>
-    <string name="connect_track_not_portable">Det här spåret kan inte spelas på %1$s</string>
-    <string name="connect_now_playing_here">Spelas här, från %1$s</string>
-    <string name="connect_pair_title">Parkoppla med %1$s?</string>
-    <string name="connect_pair_body">Kontrollera att %1$s också visar den här koden. Parkopplade enheter i ditt nätverk kan styra uppspelningen och kopiera tillägg.</string>
-    <string name="connect_pair_accept">Parkoppla</string>
-    <string name="connect_pair_decline">Inte nu</string>
-    <string name="connect_playing_on">Spelas på %1$s</string>
-    <string name="connect_to_pc">Anslut till dator</string>
-    <string name="connect_subtitle">Spela på BitChord för dator via Wi-Fi, surfzon eller USB</string>
-    <string name="connect_off">Av</string>
-    <string name="connect_connected_to">Ansluten till %1$s</string>
-    <string name="connect_paired_count">%1$d parkopplade</string>
-    <string name="connect_visible">Synlig för din dator</string>
-    <string name="connect_visible_subtitle">Låter BitChord på en dator i det här nätverket hitta telefonen. Bara datorer som du parkopplar kan styra den.</string>
-    <string name="connect_this_phone">Namn</string>
-    <string name="connect_your_pcs">Dina datorer</string>
-    <string name="connect_no_pcs">Inga datorer är parkopplade ännu</string>
-    <string name="connect_how_to_pair">Öppna BitChord → Devices → Pair a phone på datorn och godkänn sedan koden här.</string>
-    <string name="connect_peer_connected">Ansluten</string>
-    <string name="connect_peer_playing">Spelar %1$s</string>
-    <string name="connect_peer_away">Inte i det här nätverket</string>
-    <string name="connect_forget">Glöm</string>
-    <string name="connect_addons_on">Tillägg på %1$s</string>
-    <string name="connect_addon_add">Lägg till</string>
-    <string name="connect_addon_added_short">Tillagt</string>
-    <string name="connect_addon_added">Lade till %1$s</string>
-    <string name="connect_addon_already">%1$s finns redan här</string>
-    <string name="connect_addon_failed">Det gick inte att lägga till %1$s</string>
-    <string name="connect_footer">Fungerar i samma Wi-Fi- eller Ethernet-nätverk, via telefonens surfzon och via USB-internetdelning. En parkopplad dator återansluter själv, även efter omstart eller byte av IP-adress.</string>
+    <string name="karaoke_four_stem_setting">4-spårs karaoke</string>
+    <string name="karaoke_four_stem_subtitle">Separera sång, trummor, bas och instrument i realtid (kräver 5 GB+ RAM)</string>
+    <string name="karaoke_four_stem_unsupported">Kräver minst 5 GB RAM och en snabb 64-bitarsprocessor</string>
+    <string name="appearance_home_speed_dial">Snabbvalsrutnät</string>
+    <string name="appearance_home_speed_dial_subtitle">Visa Lyssna igen som ett snabbvalsrutnät högst upp på Hem</string>
+    <string name="appearance_home_chips">Kategoriknappar på Hem</string>
+    <string name="appearance_home_chips_subtitle">Visa humör- och aktivitetsfilter högst upp på Hem</string>
+    <string name="appearance_home_redesign_headings">Stora rubriker på Hem</string>
+    <string name="appearance_home_redesign_headings_subtitle">Använd stora feta rubriker utan underrubriker på hyllorna på Hem</string>
+    <string name="appearance_customize_home">Anpassa sektioner på Hem</string>
+    <string name="appearance_customize_home_subtitle">Ordna om eller dölj hyllor på Hem och aktivera Toppval och Humör</string>
+    <string name="connect_account_first">Anslut ett konto först</string>
 </resources>
