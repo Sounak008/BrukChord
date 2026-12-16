@@ -5,13 +5,19 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
 import com.music.bitchord.auth.EncryptedPrefs
+import com.music.bitchord.data.Http
 import com.music.bitchord.data.TrackLog
+import com.music.bitchord.data.proxy.ProxyConfig
+import com.music.bitchord.data.proxy.ProxyRouter
+import com.music.bitchord.data.proxy.SourceProxy
+import com.music.bitchord.data.proxy.SourceRoute
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.permits
 import com.music.bitchord.data.sources.addon.AddonAuth
 import com.music.bitchord.data.sources.addon.AddonClient
 import com.music.bitchord.data.sources.addon.AddonException
 import com.music.bitchord.data.sources.addon.AddonQualityOption
+import com.music.bitchord.data.sources.addon.AddonUrlCodec
 import com.music.bitchord.data.sources.addon.DetectedFormat
 import com.music.bitchord.data.sources.addon.SourceFormats
 import com.music.bitchord.data.settings.AudioQuality
@@ -38,6 +44,13 @@ data class SourceConfig(
     /** What the user called it. Blank falls back to the server's host, or the kind's own label. */
     val label: String = "",
     val baseUrl: String = "",
+    /**
+     * This source's own proxy decision. INHERIT follows the app-wide setting,
+     * DIRECT is an explicit bypass, and CUSTOM names an endpoint. Stored in
+     * this encrypted file, so a custom proxy's credentials are encrypted with
+     * the rest of the source configuration.
+     */
+    val proxy: SourceProxy = SourceProxy(),
     /** JioSaavn is opt-in because catalogue matches can select the wrong recording. */
     val enabled: Boolean = kind != SourceKind.JIOSAAVN,
     /**
@@ -77,7 +90,7 @@ data class SourceConfig(
 
     /** Whether this source is shut out right now because it needs an output that isn't connected. */
     val awaitsLosslessOutput: Boolean
-        get() = false
+        get() = checkValidLossless && !LosslessOutput.capable
 
     /**
      * Whether this is an addon known to be out of date: its manifest doesn't
@@ -139,12 +152,6 @@ object SourceRegistry {
      * tracks instead of re-probing on every resolve.
      */
     private var instances: Map<String, MusicSource> = emptyMap()
-    private val readyLatch = java.util.concurrent.CountDownLatch(1)
-
-    fun awaitReady() {
-        if (::prefs.isInitialized) return
-        runCatching { readyLatch.await(5, java.util.concurrent.TimeUnit.SECONDS) }
-    }
 
     fun init(context: Context) {
         // Same repair and degradation as AuthStore; see EncryptedPrefs.
@@ -165,7 +172,6 @@ object SourceRegistry {
                 .putBoolean(KEY_JIOSAAVN_OPT_IN_V1, true)
                 .apply()
         }
-        readyLatch.countDown()
     }
 
     /**
@@ -227,7 +233,6 @@ object SourceRegistry {
      * apply no connection-quality ceiling — see [SourceResolver.forDownload].
      */
     fun active(): List<MusicSource> {
-        awaitReady()
         val unverified = AddonAuth.standingRefusal() != null
         return enabledConfigs(configs.value)
             // Not in the walk at all while it would be refused anyway: an addon
@@ -413,7 +418,14 @@ object SourceRegistry {
      * and not just the one with a text field.
      */
     private fun SourceConfig.tidied(): SourceConfig =
-        if (kind == SourceKind.ADDON) copy(baseUrl = AddonClient.normalizeBase(baseUrl)) else this
+        if (kind == SourceKind.ADDON) {
+            copy(
+                baseUrl = AddonClient.normalizeBase(baseUrl),
+                proxy = proxy.normalized(),
+            )
+        } else {
+            copy(proxy = proxy.normalized())
+        }
 
     fun remove(configId: String) {
         val target = config(configId) ?: return
@@ -466,6 +478,19 @@ object SourceRegistry {
 
     private fun publish(next: List<SourceConfig>, persist: Boolean = true) {
         configs.value = next
+        val proxyRoutes = next
+            .filter { it.kind.isUserAdded && it.baseUrl.isNotBlank() }
+            .mapNotNull { config ->
+                ProxyRouter.hostOf(config.baseUrl)?.let { host ->
+                    SourceRoute(
+                        sourceId = config.id,
+                        host = host,
+                        mode = config.proxy.mode,
+                        config = config.proxy.customConfig() ?: ProxyConfig(),
+                    )
+                }
+            }
+        if (ProxyRouter.setSourceRoutes(proxyRoutes)) Http.evictConnections()
         // Rebuilt against the previous map so that an untouched source keeps
         // the instance it already had, rather than being replaced by an
         // identical-but-cold one every time an unrelated row is toggled.
@@ -569,7 +594,7 @@ object SourceRegistry {
      * so a malformed entry still compares equal to itself.
      */
     private fun canonicalUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
+        val trimmed = AddonUrlCodec.resolve(raw).trim().trimEnd('/')
         val parsed = trimmed.toHttpUrlOrNull() ?: return trimmed
         val path = parsed.encodedPath.trimEnd('/')
         val query = parsed.encodedQuery?.let { "?$it" }.orEmpty()

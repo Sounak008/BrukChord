@@ -282,9 +282,24 @@ private fun CastRow(cast: CastUi, onClick: () -> Unit) {
  * is what it is.
  */
 @Composable
-private fun WatchRow(watch: WatchOutputUi, onClick: () -> Unit) {
+private fun WatchRow(watch: WatchOutputUi, onClick: () -> Unit) = RemoteRow(
+    icon = Icons.Rounded.Watch,
+    title = watch.name?.takeIf(String::isNotBlank) ?: stringResource(Res.string.watch_output),
+    subtitle = stringResource(if (watch.active) Res.string.audio_output_playing else Res.string.watch_output_subtitle),
+    active = watch.active,
+    onClick = onClick,
+)
+
+/** Another device as the speaker: the watch. */
+@Composable
+private fun RemoteRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
     val haptics = rememberHaptics()
-    val active = watch.active
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -309,7 +324,7 @@ private fun WatchRow(watch: WatchOutputUi, onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Watch,
+                imageVector = icon,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = if (active) 1f else 0.7f),
                 modifier = Modifier.size(21.dp),
@@ -318,7 +333,7 @@ private fun WatchRow(watch: WatchOutputUi, onClick: () -> Unit) {
         Spacer(Modifier.width(13.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = watch.name?.takeIf(String::isNotBlank) ?: stringResource(Res.string.watch_output),
+                text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 ),
@@ -328,7 +343,7 @@ private fun WatchRow(watch: WatchOutputUi, onClick: () -> Unit) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = stringResource(if (active) Res.string.audio_output_playing else Res.string.watch_output_subtitle),
+                text = subtitle,
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.55f),
                 maxLines = 1,

@@ -210,4 +210,18 @@
     <string name="queue_add_all_to_playlist">Dodaj wszystkie do playlisty</string>
     <string name="mixes_yours">Twoje miksy</string>
     <string name="mixes_none">Nie ma jeszcze miksów. Słuchaj dalej, a YouTube Music przygotuje je dla Ciebie.</string>
+    <string name="automix_stopped_karaoke">Automix: wstrzymany, gdy karaoke jest włączone</string>
+    <string name="automix_waiting_cool">Automix: czeka, aż telefon ostygnie</string>
+    <string name="karaoke_start">Śpiewaj: przycisz wokal</string>
+    <string name="karaoke_stop">Przestań śpiewać</string>
+    <string name="karaoke_preparing">Przygotowywanie wokalu</string>
+    <string name="karaoke_not_on_output">Karaoke nie może zmienić dźwięku na tym wyjściu</string>
+    <string name="karaoke_failed">Karaoke nie mogło odczytać tego utworu</string>
+    <string name="karaoke_stem_vocals">Wokal</string>
+    <string name="karaoke_stem_drums">Perkusja</string>
+    <string name="karaoke_stem_bass">Bas</string>
+    <string name="karaoke_stem_other">Instrumenty</string>
+    <string name="karaoke_device_too_slow">Karaoke wymaga wydajnego telefonu. Ten nie jest wystarczająco szybki, aby działało płynnie.</string>
+    <string name="speed_dial">Szybkie wybieranie</string>
+    <string name="home_chip_empty">Na razie nic tu nie ma.</string>
 </resources>

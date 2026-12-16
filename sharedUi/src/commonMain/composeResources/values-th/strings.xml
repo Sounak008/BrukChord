@@ -210,4 +210,18 @@
     <string name="queue_add_all_to_playlist">เพิ่มทั้งหมดลงเพลย์ลิสต์</string>
     <string name="mixes_yours">มิกซ์ของคุณ</string>
     <string name="mixes_none">ยังไม่มีมิกซ์ ฟังต่อไปแล้ว YouTube Music จะสร้างมิกซ์ให้คุณ</string>
+    <string name="automix_stopped_karaoke">Automix: หยุดชั่วคราวขณะเปิดคาราโอเกะ</string>
+    <string name="automix_waiting_cool">Automix: รอให้โทรศัพท์เย็นลง</string>
+    <string name="karaoke_start">ร้องตาม: ลดเสียงร้อง</string>
+    <string name="karaoke_stop">หยุดร้องตาม</string>
+    <string name="karaoke_preparing">กำลังเตรียมเสียงร้อง</string>
+    <string name="karaoke_not_on_output">คาราโอเกะเปลี่ยนเสียงบนเอาต์พุตนี้ไม่ได้</string>
+    <string name="karaoke_failed">คาราโอเกะอ่านเพลงนี้ไม่ได้</string>
+    <string name="karaoke_stem_vocals">เสียงร้อง</string>
+    <string name="karaoke_stem_drums">กลอง</string>
+    <string name="karaoke_stem_bass">เบส</string>
+    <string name="karaoke_stem_other">เครื่องดนตรี</string>
+    <string name="karaoke_device_too_slow">คาราโอเกะต้องใช้โทรศัพท์ประสิทธิภาพสูง เครื่องนี้ยังเร็วไม่พอที่จะใช้งานได้อย่างลื่นไหล</string>
+    <string name="speed_dial">สปีดไดอัล</string>
+    <string name="home_chip_empty">ตอนนี้ยังไม่มีอะไรที่นี่</string>
 </resources>

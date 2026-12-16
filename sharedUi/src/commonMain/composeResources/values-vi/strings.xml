@@ -210,4 +210,18 @@
     <string name="queue_add_all_to_playlist">Thêm tất cả vào danh sách phát</string>
     <string name="mixes_yours">Mix của bạn</string>
     <string name="mixes_none">Chưa có mix nào. Hãy tiếp tục nghe và YouTube Music sẽ tạo mix cho bạn.</string>
+    <string name="automix_stopped_karaoke">Automix: tạm dừng khi Karaoke đang bật</string>
+    <string name="automix_waiting_cool">Automix: đang chờ điện thoại nguội bớt</string>
+    <string name="karaoke_start">Hát theo: giảm giọng hát</string>
+    <string name="karaoke_stop">Dừng hát theo</string>
+    <string name="karaoke_preparing">Đang chuẩn bị giọng hát</string>
+    <string name="karaoke_not_on_output">Karaoke không thể thay đổi âm thanh trên đầu ra này</string>
+    <string name="karaoke_failed">Karaoke không thể đọc bài hát này</string>
+    <string name="karaoke_stem_vocals">Giọng hát</string>
+    <string name="karaoke_stem_drums">Trống</string>
+    <string name="karaoke_stem_bass">Bass</string>
+    <string name="karaoke_stem_other">Nhạc cụ</string>
+    <string name="karaoke_device_too_slow">Karaoke cần một điện thoại hiệu năng cao. Điện thoại này không đủ nhanh để chạy mượt mà.</string>
+    <string name="speed_dial">Quay số nhanh</string>
+    <string name="home_chip_empty">Hiện chưa có gì ở đây.</string>
 </resources>

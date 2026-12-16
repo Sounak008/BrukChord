@@ -8,9 +8,11 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.DrawableResource
 import androidx.compose.foundation.Image
 import org.jetbrains.compose.resources.stringResource
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,11 +28,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import com.music.bitchord.ui.components.ShelfRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -45,9 +49,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -57,10 +63,14 @@ import androidx.compose.ui.graphics.Brush
 import com.music.bitchord.data.model.HEADER_ART_PX
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.Folder
@@ -68,10 +78,18 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Storage
+import com.music.bitchord.ui.haptics.HapticsSettings
 import com.music.bitchord.ui.icons.BitChordIcons
 import coil3.compose.AsyncImage
 import com.music.bitchord.data.model.CARD_ART_PX
+import com.music.bitchord.data.model.HomeChip
+import com.music.bitchord.data.model.HomeLayout
+import com.music.bitchord.data.model.HomeSectionPref
 import com.music.bitchord.data.model.HomeShelf
+import com.music.bitchord.data.model.arrange
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.random.Random
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.ShelfLayout
@@ -107,7 +125,17 @@ private val ShelfCardShape = RoundedCornerShape(12.dp)
 private val ShelfHeroShape = RoundedCornerShape(18.dp)
 private const val RECENT_TRACKS_PER_COLUMN = 4
 
-private fun List<ShelfItem>.playingItemMatcher(song: Song?): (ShelfItem) -> Boolean {
+/**
+ * Home redesign appearance flags plugged in by the Android app at launch.
+ * All disabled by default so BrukChord's Home screen stays unchanged until enabled.
+ */
+object HomeRedesignSettings {
+    var showChips: StateFlow<Boolean> = MutableStateFlow(false)
+    var largeHeadings: StateFlow<Boolean> = MutableStateFlow(false)
+    var customizeLayout: StateFlow<Boolean> = MutableStateFlow(false)
+}
+
+internal fun List<ShelfItem>.playingItemMatcher(song: Song?): (ShelfItem) -> Boolean {
     song ?: return { false }
     // The card that was played, when the shelf holds it, and only that one —
     // see [com.music.bitchord.data.model.playingRowMatcher], which rows use.
@@ -166,6 +194,10 @@ fun HomeScreen(
     artworkMotion: Boolean = true,
     /** The Replay year story's button beside the wordmark, or null for none. See [ReplayYearButton]. */
     replayYear: ReplayYearBadge? = null,
+    chips: List<HomeChip> = emptyList(),
+    selectedChip: HomeChip? = null,
+    onChipSelect: ((HomeChip?) -> Unit)? = null,
+    homeLayout: HomeLayout = HomeLayout.Default,
 ) {
     if (!signedIn) {
         Box(
@@ -186,6 +218,14 @@ fun HomeScreen(
         }
         return
     }
+
+    val speedDialOn by SpeedDialSetting.enabled.collectAsState()
+    val showChipsOn by HomeRedesignSettings.showChips.collectAsState()
+    val largeHeadingsOn by HomeRedesignSettings.largeHeadings.collectAsState()
+    val customizeLayoutOn by HomeRedesignSettings.customizeLayout.collectAsState()
+    val chipFeed = showChipsOn && selectedChip != null
+    var moodSeed by rememberSaveable { mutableIntStateOf(Random.nextInt()) }
+    LaunchedEffect(refreshing) { if (refreshing) moodSeed = Random.nextInt() }
 
     val feedReady = state !is UiState.Loading
     CompositionLocalProvider(
@@ -227,10 +267,33 @@ fun HomeScreen(
                     )
                 }
             }
+            if (showChipsOn && onChipSelect != null && chips.isNotEmpty()) {
+                item(key = "home-chips") {
+                    HomeChipRow(chips, selectedChip, onChipSelect)
+                }
+            }
+            if (state is UiState.Loading && speedDialOn && !chipFeed) {
+                speedDialSkeleton()
+            }
+            if (customizeLayoutOn && state !is UiState.Success && onTopPickClick != null && !chipFeed &&
+                homeLayout.isVisible(HomeLayout.TOP_PICKS)
+            ) {
+                when {
+                    !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
+                        TopPicksShelf(
+                            picks = topPicks,
+                            listenerName = listenerName,
+                            onClick = onTopPickClick,
+                            onLongPress = onTopPickLongPress,
+                        )
+                    }
+                    topPicks == null && topPicksLoading -> topPicksSkeleton()
+                }
+            }
 
             when (state) {
                 is UiState.Loading -> {
-                    if (recentlyPlayedLoading) {
+                    if (recentlyPlayedLoading && !chipFeed) {
                         recentlyPlayedSkeleton()
                     }
                     feedSkeleton()
@@ -239,18 +302,44 @@ fun HomeScreen(
                     MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
                 }
                 is UiState.Success -> {
-                    if (recentlyPlayedLoading) {
+                    if (recentlyPlayedLoading && !chipFeed) {
                         recentlyPlayedSkeleton()
                     }
-                    itemsIndexedShelves(
-                        shelves = state.data,
-                        onMoodClick = onMoodClick,
-                        onMoodsShowAll = onMoodsShowAll,
-                        onItemClick = onItemClick,
-                        onItemLongPress = onItemLongPress,
-                        currentSong = currentSong,
-                        isPlaying = isPlaying,
-                    )
+                    if (chipFeed && state.data.isEmpty()) {
+                        item { MessageState(stringResource(Res.string.home_chip_empty)) }
+                    }
+                    if (customizeLayoutOn || chipFeed) {
+                        homeRows(
+                            shelves = state.data,
+                            layout = if (chipFeed) HomeLayout.Default else homeLayout,
+                            topPicks = topPicks,
+                            topPicksLoading = topPicksLoading,
+                            listenerName = listenerName,
+                            onTopPickClick = onTopPickClick.takeUnless { chipFeed },
+                            onTopPickLongPress = onTopPickLongPress,
+                            onMoodClick = onMoodClick.takeUnless { chipFeed },
+                            onMoodsShowAll = onMoodsShowAll,
+                            moodSeed = moodSeed,
+                            onItemClick = onItemClick,
+                            onItemLongPress = onItemLongPress,
+                            currentSong = currentSong,
+                            isPlaying = isPlaying,
+                            speedDialGrid = speedDialOn && !chipFeed,
+                            largeHeadings = largeHeadingsOn,
+                        )
+                    } else {
+                        itemsIndexedShelves(
+                            shelves = state.data,
+                            onMoodClick = onMoodClick,
+                            onMoodsShowAll = onMoodsShowAll,
+                            onItemClick = onItemClick,
+                            onItemLongPress = onItemLongPress,
+                            currentSong = currentSong,
+                            isPlaying = isPlaying,
+                            speedDialGrid = speedDialOn,
+                            largeHeadings = largeHeadingsOn,
+                        )
+                    }
                     if (loadingMore) feedMoreSkeleton()
                 }
             }
@@ -277,6 +366,170 @@ fun HomeScreen(
     }
 }
 
+@Composable
+private fun HomeChipRow(
+    chips: List<HomeChip>,
+    selected: HomeChip?,
+    onSelect: (HomeChip?) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+        contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
+        horizontalArrangement = Arrangement.spacedBy(CHIP_SPACING),
+    ) {
+        items(chips) { chip ->
+            HomeChipItem(
+                title = chip.title,
+                selected = chip == selected,
+                onClick = {
+                    if (HapticsSettings.enabled) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onSelect(if (chip == selected) null else chip)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeChipItem(title: String, selected: Boolean, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val fill by animateColorAsState(if (selected) ink else ink.copy(alpha = CHIP_FILL_ALPHA), label = "chipFill")
+    val label by animateColorAsState(if (selected) MaterialTheme.colorScheme.surface else ink, label = "chipLabel")
+    Box(
+        modifier = Modifier
+            .clip(ChipShape)
+            .background(fill)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = label,
+            maxLines = 1,
+        )
+    }
+}
+
+private val ChipShape = RoundedCornerShape(8.dp)
+private val CHIP_SPACING = 8.dp
+private const val CHIP_FILL_ALPHA = 0.1f
+
+/** Home's rows in the listener's custom order (when Customize Home is enabled) or chip feed. */
+private fun androidx.compose.foundation.lazy.LazyListScope.homeRows(
+    shelves: List<HomeShelf>,
+    layout: HomeLayout,
+    topPicks: List<TopPick>?,
+    topPicksLoading: Boolean,
+    listenerName: String?,
+    onTopPickClick: ((TopPick, String) -> Unit)?,
+    onTopPickLongPress: ((TopPick) -> Unit)?,
+    onMoodClick: ((TopPickMood, String) -> Unit)?,
+    onMoodsShowAll: () -> Unit,
+    moodSeed: Int,
+    onItemClick: (ShelfItem, String) -> Unit,
+    onItemLongPress: ((ShelfItem) -> Unit)?,
+    currentSong: Song?,
+    isPlaying: Boolean,
+    speedDialGrid: Boolean,
+    largeHeadings: Boolean,
+) {
+    val speedDialKey = if (speedDialGrid) {
+        shelves.firstOrNull { isSpeedDialSource(it.title) && it.items.isNotEmpty() }
+            ?.let { HomeLayout.keyForShelf(it.title, RECENTS_TITLE) }
+    } else {
+        null
+    }
+    val natural = buildList {
+        if (onTopPickClick != null) {
+            add(HomeSectionPref(HomeLayout.TOP_PICKS, "Top Picks"))
+        }
+        shelves.forEachIndexed { index, shelf ->
+            add(HomeSectionPref(HomeLayout.keyForShelf(shelf.title, RECENTS_TITLE), shelf.title))
+            if (index == 0 && onMoodClick != null) {
+                add(HomeSectionPref(HomeLayout.FIND_YOUR_MOOD, "Find Your Mood"))
+            }
+        }
+        if (shelves.isEmpty() && onMoodClick != null) {
+            add(HomeSectionPref(HomeLayout.FIND_YOUR_MOOD, "Find Your Mood"))
+        }
+    }.distinctBy { it.key }
+    val shelfByKey = shelves.distinctBy { HomeLayout.keyForShelf(it.title, RECENTS_TITLE) }
+        .associateBy { HomeLayout.keyForShelf(it.title, RECENTS_TITLE) }
+    layout.arrange(natural).withSpeedDialLeading(speedDialKey, layout).forEach { section ->
+        when (section.key) {
+            HomeLayout.TOP_PICKS -> when {
+                !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
+                    TopPicksShelf(
+                        picks = topPicks,
+                        listenerName = listenerName,
+                        onClick = onTopPickClick!!,
+                        onLongPress = onTopPickLongPress,
+                    )
+                }
+                topPicks == null && topPicksLoading -> topPicksSkeleton()
+            }
+            HomeLayout.FIND_YOUR_MOOD -> item(key = "find-your-mood") {
+                FindYourMoodShelf(onMoodClick!!, onMoodsShowAll, moodSeed)
+            }
+            else -> shelfByKey[section.key]?.let { shelf ->
+                item(key = section.key) {
+                    val openItem: (ShelfItem) -> Unit = { item -> onItemClick(item, shelf.title) }
+                    if (section.key == speedDialKey) {
+                        val title = stringResource(Res.string.speed_dial)
+                        SpeedDialShelf(
+                            shelf = shelf,
+                            title = title,
+                            onItemClick = { item -> onItemClick(item, title) },
+                            onItemLongPress = onItemLongPress,
+                            currentSong = currentSong,
+                            isPlaying = isPlaying,
+                        )
+                    } else if (shelf.layout == ShelfLayout.LIST ||
+                        shelf.title.equals(RECENTS_TITLE, ignoreCase = true)
+                    ) {
+                        RecentShelf(
+                            shelf = shelf,
+                            onItemClick = openItem,
+                            onItemLongPress = onItemLongPress,
+                            currentSong = currentSong,
+                            isPlaying = isPlaying,
+                            largeHeader = largeHeadings,
+                        )
+                    } else if (shelf.layout == ShelfLayout.CIRCLES || shelf.title.equals("Artists", ignoreCase = true)) {
+                        ArtistShelf(
+                            shelf = shelf,
+                            onItemClick = openItem,
+                            onItemLongPress = onItemLongPress,
+                            largeHeader = largeHeadings,
+                        )
+                    } else {
+                        Shelf(
+                            shelf = shelf,
+                            onItemClick = openItem,
+                            onItemLongPress = onItemLongPress,
+                            currentSong = currentSong,
+                            isPlaying = isPlaying,
+                            largeHeader = largeHeadings,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun List<HomeSectionPref>.withSpeedDialLeading(key: String?, layout: HomeLayout): List<HomeSectionPref> {
+    if (key == null || layout.sections.any { it.key == key }) return this
+    val at = indexOfFirst { it.key == key }
+    if (at <= 0) return this
+    return toMutableList().also { it.add(0, it.removeAt(at)) }
+}
+
 /** Recents mirrors the artist page's top-tracks pager; other shelves use square cards. */
 private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
     shelves: List<HomeShelf>,
@@ -287,9 +540,30 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
     firstIsHero: Boolean = true,
     onMoodClick: ((TopPickMood, String) -> Unit)? = null,
     onMoodsShowAll: () -> Unit = {},
+    speedDialGrid: Boolean = false,
+    largeHeadings: Boolean = false,
 ) {
     val displayShelves = filterAndOrderHomeShelves(shelves)
-    displayShelves.forEachIndexed { index, shelf ->
+    val speedDialShelf = if (speedDialGrid) {
+        displayShelves.firstOrNull { isSpeedDialSource(it.title) && it.items.isNotEmpty() }
+    } else {
+        null
+    }
+    if (speedDialShelf != null) {
+        item(key = "speed-dial-" + speedDialShelf.title) {
+            val title = stringResource(Res.string.speed_dial)
+            SpeedDialShelf(
+                shelf = speedDialShelf,
+                title = title,
+                onItemClick = { item -> onItemClick(item, title) },
+                onItemLongPress = onItemLongPress,
+                currentSong = currentSong,
+                isPlaying = isPlaying,
+            )
+        }
+    }
+    val remaining = if (speedDialShelf != null) displayShelves.filterNot { it === speedDialShelf } else displayShelves
+    remaining.forEachIndexed { index, shelf ->
         item(key = shelf.title + index) {
             val openItem: (ShelfItem) -> Unit = { item -> onItemClick(item, shelf.title) }
             // Listen again and Quick picks are lists on the web player, as
@@ -303,12 +577,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
                     onItemLongPress = onItemLongPress,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
+                    largeHeader = largeHeadings,
                 )
             } else if (shelf.layout == ShelfLayout.CIRCLES || shelf.title.equals("Artists", ignoreCase = true)) {
                 ArtistShelf(
                     shelf = shelf,
                     onItemClick = openItem,
                     onItemLongPress = onItemLongPress,
+                    largeHeader = largeHeadings,
                 )
             } else if (index == 0 && firstIsHero && shelf.layout == ShelfLayout.CARDS) {
                 HeroShelf(
@@ -317,6 +593,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
                     onItemLongPress = onItemLongPress,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
+                    largeHeader = largeHeadings,
                 )
             } else {
                 Shelf(
@@ -325,6 +602,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
                     onItemLongPress = onItemLongPress,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
+                    largeHeader = largeHeadings,
                 )
             }
         }
@@ -339,9 +617,14 @@ private fun RecentShelf(
     onItemLongPress: ((ShelfItem) -> Unit)?,
     currentSong: Song?,
     isPlaying: Boolean,
+    largeHeader: Boolean = false,
 ) {
     Column(Modifier.padding(bottom = 26.dp)) {
-        RecentSectionHeader(title = localizeShelfTitle(shelf.title), subtitle = localizeShelfSubtitle(shelf.subtitle))
+        RecentSectionHeader(
+            title = localizeShelfTitle(shelf.title),
+            subtitle = localizeShelfSubtitle(shelf.subtitle),
+            large = largeHeader,
+        )
         val isCurrentItem = shelf.items.playingItemMatcher(currentSong)
         val density = LocalDensity.current
         val windowInfo = LocalWindowInfo.current
@@ -372,7 +655,7 @@ private fun RecentShelf(
 }
 
 @Composable
-private fun RecentSectionHeader(title: String, subtitle: String) {
+private fun RecentSectionHeader(title: String, subtitle: String, large: Boolean = false) {
     Column(
         modifier = Modifier
             .padding(horizontal = PAGE_GUTTER, vertical = 10.dp)
@@ -380,12 +663,12 @@ private fun RecentSectionHeader(title: String, subtitle: String) {
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = if (large) largeSectionTitleStyle() else MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (subtitle.isNotBlank()) {
+        if (subtitle.isNotBlank() && (SHOW_HOME_SECTION_SUBTITLES || !large)) {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
@@ -530,6 +813,15 @@ private const val LOGO_TO_FONT = 0.9f
 /** ic_logo's viewport, 730 x 484. */
 private const val LOGO_ASPECT = 730f / 484f
 
+@Composable
+private fun largeSectionTitleStyle(): TextStyle =
+    MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp)
+
+private const val SHOW_HOME_SECTION_SUBTITLES = false
+
+private val HEADER_CHEVRON_SIZE = 28.dp
+private val HEADER_CHEVRON_PULL = (-2).dp
+
 /**
  * Shared by the home feed, Explore and Library so headings line up across tabs.
  *
@@ -538,7 +830,12 @@ private const val LOGO_ASPECT = 730f / 484f
  * Home and Explore never pass it, so their heading is unchanged.
  */
 @Composable
-internal fun SectionHeader(title: String, subtitle: String = "", onShowAll: (() -> Unit)? = null) {
+internal fun SectionHeader(
+    title: String,
+    subtitle: String = "",
+    onShowAll: (() -> Unit)? = null,
+    large: Boolean = false,
+) {
     val displayTitle = localizeShelfTitle(title)
     val displaySubtitle = localizeShelfSubtitle(subtitle)
     Row(
@@ -548,14 +845,31 @@ internal fun SectionHeader(title: String, subtitle: String = "", onShowAll: (() 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(
-                text = displayTitle,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (displaySubtitle.isNotBlank()) {
+            val chevron = large && onShowAll != null
+            Row(
+                modifier = if (chevron) Modifier.clickable(onClick = onShowAll!!) else Modifier,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = displayTitle,
+                    style = if (large) largeSectionTitleStyle() else MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (chevron) {
+                    Icon(
+                        imageVector = BitChordIcons.ChevronRight,
+                        contentDescription = stringResource(Res.string.show_all),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .offset(x = HEADER_CHEVRON_PULL)
+                            .size(HEADER_CHEVRON_SIZE),
+                    )
+                }
+            }
+            if (displaySubtitle.isNotBlank() && (SHOW_HOME_SECTION_SUBTITLES || !large)) {
                 Text(
                     text = displaySubtitle,
                     style = MaterialTheme.typography.bodyMedium,
@@ -565,7 +879,7 @@ internal fun SectionHeader(title: String, subtitle: String = "", onShowAll: (() 
                 )
             }
         }
-        if (onShowAll != null) {
+        if (onShowAll != null && !large) {
             Text(
                 text = stringResource(Res.string.show_all),
                 style = MaterialTheme.typography.titleSmall,
@@ -761,9 +1075,10 @@ private fun HeroShelf(
     onItemLongPress: ((ShelfItem) -> Unit)? = null,
     currentSong: Song? = null,
     isPlaying: Boolean = false,
+    largeHeader: Boolean = false,
 ) {
     Column(Modifier.padding(bottom = 26.dp)) {
-        SectionHeader(shelf.title, shelf.subtitle)
+        SectionHeader(shelf.title, shelf.subtitle, large = largeHeader)
         val isCurrentItem = shelf.items.playingItemMatcher(currentSong)
         val density = LocalDensity.current
         val windowInfo = LocalWindowInfo.current
@@ -908,9 +1223,10 @@ internal fun Shelf(
     leadingCard: (@Composable () -> Unit)? = null,
     currentSong: Song? = null,
     isPlaying: Boolean = false,
+    largeHeader: Boolean = false,
 ) {
     Column(Modifier.padding(bottom = 26.dp)) {
-        SectionHeader(shelf.title, shelf.subtitle)
+        SectionHeader(shelf.title, shelf.subtitle, large = largeHeader)
         val isCurrentItem = shelf.items.playingItemMatcher(currentSong)
         val rowState = rememberSaveable(shelf.title, saver = LazyListState.Saver) { LazyListState() }
         ShelfRow(
@@ -1286,9 +1602,10 @@ private fun ArtistShelf(
     shelf: HomeShelf,
     onItemClick: (ShelfItem) -> Unit,
     onItemLongPress: ((ShelfItem) -> Unit)? = null,
+    largeHeader: Boolean = false,
 ) {
     Column(Modifier.padding(bottom = 26.dp)) {
-        SectionHeader(shelf.title, shelf.subtitle)
+        SectionHeader(shelf.title, shelf.subtitle, large = largeHeader)
         val rowState = rememberSaveable(shelf.title, saver = LazyListState.Saver) { LazyListState() }
         ShelfRow(
             state = rowState,

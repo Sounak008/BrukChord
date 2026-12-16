@@ -78,6 +78,8 @@ val SUPPORTED_LANGUAGES = listOf(
     AppLanguage("th", R.string.thai),
     AppLanguage("vi", R.string.vietnamese),
     AppLanguage("ko", R.string.korean),
+    AppLanguage("sv", R.string.swedish),
+    AppLanguage("fa", R.string.persian),
 )
 
 fun languageDisplayNameRes(languageTag: String): Int {
@@ -144,7 +146,6 @@ fun AppLanguageDialog(
             modifier = Modifier
                 .width(ALERT_WIDTH)
                 .clip(shape)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = if (reduceDynamicBlur) 1f else 0.85f))
                 .then(
                     if (reduceDynamicBlur) {
                         Modifier.background(MaterialTheme.colorScheme.surface)
