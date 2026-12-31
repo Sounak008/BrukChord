@@ -43,6 +43,9 @@
 # ONNX Runtime and QuickJS are called from JNI, which R8 cannot see. SMBJ picks
 # its authenticators and event bus handlers reflectively.
 -keep class ai.onnxruntime.** { *; }
+-keep class org.pytorch.executorch.** { *; }
+-keep class com.facebook.jni.** { *; }
+-keep class com.facebook.soloader.** { *; }
 -keep class com.hierynomus.** { *; }
 -keep class net.engio.mbassy.** { *; }
 # BouncyCastle needs no keep rule: SMBJ (BCSecurityProvider), libadb (pairing's

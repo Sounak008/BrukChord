@@ -135,6 +135,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // PlaybackService shares this process, so seeding the cookie here means
         // stream resolution is authenticated from the first play onwards.
         authStore = AuthStore(this)
+        com.music.bitchord.data.discord.SuperProperties.init(this)
         // Heavy subsystems (SourceRegistry, AudioCache, CanvasCache, etc.) are initialized
         // in a background thread without blocking Application.onCreate so cold boot is instant.
         thread(name = "startup-init", priority = Thread.NORM_PRIORITY) {
@@ -176,6 +177,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // After AppSettings: fetches Automix's models as soon as Automix is on,
         // rather than waiting for the first song it would mix.
         com.music.bitchord.playback.karaoke.KaraokeDevice.install(this)
+        com.music.bitchord.playback.karaoke.NvsModels.install(this)
         com.music.bitchord.playback.smart.AutomixModels.install(this)
         // Restores the addon token, so the first search after a process restart
         // doesn't have to attest the device again.

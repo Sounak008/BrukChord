@@ -224,4 +224,18 @@
     <string name="karaoke_device_too_slow">कराओके के लिए हाई-परफ़ॉर्मेंस फ़ोन चाहिए। यह फ़ोन इसे आसानी से चलाने के लिए काफ़ी तेज़ नहीं है।</string>
     <string name="speed_dial">स्पीड डायल</string>
     <string name="home_chip_empty">अभी यहाँ कुछ नहीं है।</string>
+    <string name="library_search_in">%1$s में खोजें</string>
+    <string name="library_search_no_matches">\"%1$s\" के लिए कोई नतीजा नहीं</string>
+    <string name="library_search_no_matches_hint">किसी दूसरी स्पेलिंग या कीवर्ड से फिर से खोजकर देखें।</string>
+    <string name="library_view_list">सूची व्यू</string>
+    <string name="library_view_grid">ग्रिड व्यू</string>
+    <string name="library_sort_recents">हाल के</string>
+    <string name="library_sort_alphabetical">वर्णानुक्रम</string>
+    <string name="library_sort_alphabetical_desc">वर्णानुक्रम (Z–A)</string>
+    <string name="library_kind_playlist">प्लेलिस्ट</string>
+    <string name="library_kind_album">एल्बम</string>
+    <plurals name="library_item_count">
+        <item quantity="one">%1$d आइटम</item>
+        <item quantity="other">%1$d आइटम</item>
+    </plurals>
 </resources>

@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import com.music.bitchord.ui.components.backdrop.backdrops.SnapshotBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.rememberSnapshotBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.snapshotBackdropSource
 import com.music.bitchord.ui.components.isGlassSupported
+import com.music.bitchord.ui.components.liquidGlassRim
 import com.music.bitchord.ui.components.menuBackdropFrost
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CoroutineScope
@@ -127,11 +129,12 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override fun setLastPlayerScreen(value: LastPlayerScreen) = AppSettings.setLastPlayerScreen(value)
         override fun setLyricsOffsetMs(value: Int) = AppSettings.setLyricsOffsetMs(value)
         override val karaokeFeature get() = AppSettings.karaokeFeature
-        override val karaokeFourStem get() = AppSettings.karaokeFourStem
         override val karaokeEnabled get() = AppSettings.karaokeEnabled
         override val karaokeMix get() = AppSettings.karaokeMix
         override val karaokeStatus get() = AppSettings.karaokeStatus
+        override val karaokeNote get() = AppSettings.karaokeNote
         override val karaokeUnsupported get() = com.music.bitchord.playback.karaoke.KaraokeDevice.unsupported
+        override val karaokeVocalsOnly get() = com.music.bitchord.playback.karaoke.KaraokeDevice.vocalsOnly
         override fun setKaraokeEnabled(on: Boolean) {
             AppSettings.karaokeEnabled.value = on && AppSettings.karaokeFeature.value &&
                 !com.music.bitchord.playback.karaoke.KaraokeDevice.unsupported.value
@@ -283,6 +286,10 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         val backdrop = rememberSnapshotBackdrop()
         return remember(backdrop) { BackdropPlayerFrost(backdrop) }
     }
+
+    @Composable
+    override fun Modifier.liquidGlassHighlight(shape: CornerBasedShape): Modifier =
+        liquidGlassRim(shape)
 
     // The phone is the platform that can turn picked lyrics into a picture: a
     // bitmap, a canvas, the gallery and the chooser are all Android's here. The

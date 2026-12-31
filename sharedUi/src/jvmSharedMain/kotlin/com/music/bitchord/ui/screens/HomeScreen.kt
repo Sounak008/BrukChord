@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -198,6 +199,12 @@ fun HomeScreen(
     selectedChip: HomeChip? = null,
     onChipSelect: ((HomeChip?) -> Unit)? = null,
     homeLayout: HomeLayout = HomeLayout.Default,
+    /**
+     * Over the holidays the wordmark wears a Santa cap, and tapping it calls
+     * this (the caller plays something festive) while snow falls over Home.
+     * Null for no cap, whatever the date.
+     */
+    onSantaCapTap: (() -> Unit)? = null,
 ) {
     if (!signedIn) {
         Box(
@@ -218,7 +225,7 @@ fun HomeScreen(
         }
         return
     }
-
+    // Santa cap disabled for BrukChord wordmark; keep signature param for compatibility.
     val speedDialOn by SpeedDialSetting.enabled.collectAsState()
     val showChipsOn by HomeRedesignSettings.showChips.collectAsState()
     val largeHeadingsOn by HomeRedesignSettings.largeHeadings.collectAsState()
@@ -237,7 +244,7 @@ fun HomeScreen(
         refreshing = refreshing,
         onRefresh = onRefresh,
         state = pullState,
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
             state = listState,
@@ -366,6 +373,11 @@ fun HomeScreen(
     }
 }
 
+/**
+ * Home's chips: separate pills, matching Library's filter chips, in a
+ * faint fill that scroll sideways, the selected one solid. There is no "All":
+ * tapping the selected chip again clears it, back to the whole feed.
+ */
 @Composable
 private fun HomeChipRow(
     chips: List<HomeChip>,
@@ -400,10 +412,11 @@ private fun HomeChipItem(title: String, selected: Boolean, onClick: () -> Unit) 
     val label by animateColorAsState(if (selected) MaterialTheme.colorScheme.surface else ink, label = "chipLabel")
     Box(
         modifier = Modifier
-            .clip(ChipShape)
+            .height(CHIP_HEIGHT)
+            .clip(CircleShape)
             .background(fill)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -415,7 +428,8 @@ private fun HomeChipItem(title: String, selected: Boolean, onClick: () -> Unit) 
     }
 }
 
-private val ChipShape = RoundedCornerShape(8.dp)
+/** Same pill as Library's Playlists / Albums / Artists chips. */
+private val CHIP_HEIGHT = 34.dp
 private val CHIP_SPACING = 8.dp
 private const val CHIP_FILL_ALPHA = 0.1f
 
@@ -777,7 +791,7 @@ private fun HomeTitle(
 ) {
     val style = MaterialTheme.typography.displayLarge
     val logoHeight = with(LocalDensity.current) { (style.fontSize * LOGO_TO_FONT).toDp() }
-    Column(modifier = modifier.padding(horizontal = PAGE_GUTTER, vertical = 8.dp)) {
+    Column(modifier = modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, top = 8.dp, bottom = 8.dp)) {
         // The wordmark, and the year story's button right after it when there
         // is a year to tell. Sized off the wordmark so the two keep their
         // proportion under the system font scale.
@@ -813,6 +827,7 @@ private const val LOGO_TO_FONT = 0.9f
 /** ic_logo's viewport, 730 x 484. */
 private const val LOGO_ASPECT = 730f / 484f
 
+/** Home's section headings, big and bold as on Apple Music's Home. */
 @Composable
 private fun largeSectionTitleStyle(): TextStyle =
     MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp)

@@ -224,4 +224,17 @@
     <string name="karaoke_device_too_slow">カラオケには高性能なスマートフォンが必要です。この端末ではスムーズに動作させるだけの性能がありません。</string>
     <string name="speed_dial">スピードダイヤル</string>
     <string name="home_chip_empty">今はここに何もありません。</string>
+    <string name="library_search_in">%1$sを検索</string>
+    <string name="library_search_no_matches">「%1$s」の検索結果はありません</string>
+    <string name="library_search_no_matches_hint">別のつづりやキーワードで検索してみてください。</string>
+    <string name="library_view_list">リスト表示</string>
+    <string name="library_view_grid">グリッド表示</string>
+    <string name="library_sort_recents">最近</string>
+    <string name="library_sort_alphabetical">五十音順</string>
+    <string name="library_sort_alphabetical_desc">五十音順（逆順）</string>
+    <string name="library_kind_playlist">プレイリスト</string>
+    <string name="library_kind_album">アルバム</string>
+    <plurals name="library_item_count">
+        <item quantity="other">%1$d件</item>
+    </plurals>
 </resources>

@@ -327,6 +327,7 @@ import com.music.bitchord.ui.components.UpdateAvailableDialog
 import com.music.bitchord.ui.components.WebDavConflictAlert
 import com.music.bitchord.ui.components.FieldConfig
 import com.music.bitchord.ui.icons.BitChordIcons
+import com.music.bitchord.ui.icons.SfIcons
 import androidx.media3.common.Player
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.personalmix.PersonalMixRules
@@ -396,6 +397,7 @@ import com.music.bitchord.data.settings.LocalMusicSort
 import com.music.bitchord.ui.screens.HomeScreen
 import com.music.bitchord.ui.screens.MixesScreen
 import com.music.bitchord.ui.screens.LibraryGridPage
+import com.music.bitchord.ui.screens.usesSpotifyStylePage
 import com.music.bitchord.ui.screens.LibraryScreen
 import com.music.bitchord.ui.screens.MoodGenrePlaylistsScreen
 import com.music.bitchord.ui.screens.SearchScreen
@@ -3257,6 +3259,8 @@ private fun BitChordApp(
         // Everything a page's menu floats over, and so what [pageBackdrop]
         // takes its still of; the menus themselves are drawn outside it. On the
         // window's background, which the pages don't paint: see `paintBackdrop`.
+        // Kept out of BitChordApp's bytecode (JVM 64KB method limit under Kotlin 2.4).
+        Isolated {
         Row(
             Modifier
                 .fillMaxSize()
@@ -3424,6 +3428,7 @@ private fun BitChordApp(
                                         null
                                     },
                                     contentPadding = listPadding,
+                                    onSortChange = AppSettings::setLibrarySort,
                                 )
                             }
                         } else if (pageRoute == AppRoute.Moods) {
@@ -4335,10 +4340,16 @@ private fun BitChordApp(
                         detail.type == BrowseType.PLAYLIST ||
                         detail.type == BrowseType.ARTIST) &&
                     !isLocalDetail
-                val chromePageColor = if (isDetailVisible) {
-                    detailPalette.background
-                } else {
-                    MaterialTheme.colorScheme.background
+                val isAlbumDetailVisible = isDetailVisible && (
+                    detail.type == BrowseType.ALBUM ||
+                        detail.browseId.startsWith("MPREb") ||
+                        detail.browseId.startsWith("VLOLAK") ||
+                        detail.browseId.startsWith("OLAK")
+                    )
+                val chromePageColor = when {
+                    isAlbumDetailVisible -> detailPalette.albumBackground
+                    isDetailVisible -> detailPalette.background
+                    else -> MaterialTheme.colorScheme.background
                 }
                 // Apple's scroll edge: what passes up under the status bar and the
                 // controls is blurred — hardest at the top, none just below the
@@ -4429,6 +4440,7 @@ private fun BitChordApp(
                     // circles over the shared gradient — no full-width pane.
                     transparentBackdrop = true,
                     artworkPageChrome = true,
+                    lightVeilChrome = isAlbumDetailVisible,
                     backButtonHazeState = hazeState,
                     trailingTitle = if (detail != null && detailActiveShelf != null) detail.title else null,
                     // Search has no large in-list header to hand the title back to —
@@ -4582,7 +4594,9 @@ private fun BitChordApp(
                             // folder offers (see `LocalSearchField`), adapted to
                             // the one thing a playlist or album card carries: a
                             // title.
-                            if (route is AppRoute.LibraryShowAll) {
+                            // The Playlists and Albums pages carry their own sort
+                            // control under the search field.
+                            if (route is AppRoute.LibraryShowAll && !usesSpotifyStylePage(route.shelf)) {
                                 Box {
                                     IconButton(onClick = { librarySortMenuOpen = true }) {
                                         Icon(
@@ -4621,31 +4635,64 @@ private fun BitChordApp(
                             // Shuffle / Play / Add.
                             if ((isReleaseDetail || isLocalDetail) && detail != null) {
                                 val releaseSongs = (detail.songs as? UiState.Success)?.data.orEmpty()
-                                if (releaseSongs.isNotEmpty()) {
-                                    IconButton(onClick = { detailSearching = !detailSearching }) {
+                                val isAlbumDetail = isReleaseDetail && (
+                                    detail.type == BrowseType.ALBUM ||
+                                        detail.browseId.startsWith("MPREb") ||
+                                        detail.browseId.startsWith("VLOLAK") ||
+                                        detail.browseId.startsWith("OLAK")
+                                    )
+                                if (isAlbumDetail) {
+                                    // Match the reference album top-bar pill: Share and More.
+                                    IconButton(
+                                        onClick = {
+                                            val url = if (
+                                                detail.browseId.startsWith("VL") ||
+                                                detail.browseId.startsWith("OLAK")
+                                            ) {
+                                                "https://music.youtube.com/playlist?list=${detail.browseId.removePrefix("VL")}"
+                                            } else {
+                                                "https://music.youtube.com/browse/${detail.browseId}"
+                                            }
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, url)
+                                            }
+                                            context.startActivity(Intent.createChooser(sendIntent, detail.title))
+                                        },
+                                    ) {
                                         Icon(
-                                            if (detailSearching) Icons.Rounded.Close else BitChordIcons.Search,
+                                            SfIcons.Share,
+                                            contentDescription = stringResource(R.string.share),
+                                            tint = if (isAlbumDetailVisible) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                } else {
+                                    if (releaseSongs.isNotEmpty()) {
+                                        IconButton(onClick = { detailSearching = !detailSearching }) {
+                                            Icon(
+                                                if (detailSearching) Icons.Rounded.Close else BitChordIcons.Search,
+                                                contentDescription = stringResource(
+                                                    if (detailSearching) R.string.close_search else R.string.search_this_list,
+                                                ),
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                    }
+                                    // The menu itself is [FrostedSortMenu], composed
+                                    // with the app's other frosted overlays further
+                                    // down — in the main hierarchy, where the haze
+                                    // can see the content it blurs.
+                                    IconButton(
+                                        onClick = { if (isLocalDetail) folderMenuOpen = true else songSortMenuOpen = true },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Sort,
                                             contentDescription = stringResource(
-                                                if (detailSearching) R.string.close_search else R.string.search_this_list,
+                                                if (isLocalDetail) R.string.sort_music else R.string.sort_songs,
                                             ),
                                             tint = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
-                                }
-                                // The menu itself is [FrostedSortMenu], composed
-                                // with the app's other frosted overlays further
-                                // down — in the main hierarchy, where the haze
-                                // can see the content it blurs.
-                                IconButton(
-                                    onClick = { if (isLocalDetail) folderMenuOpen = true else songSortMenuOpen = true },
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Sort,
-                                        contentDescription = stringResource(
-                                            if (isLocalDetail) R.string.sort_music else R.string.sort_songs,
-                                        ),
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                    )
                                 }
                                 if (isReleaseDetail && releaseSongs.isNotEmpty()) {
                                     // The page's own tracks, in the order the page
@@ -4680,7 +4727,7 @@ private fun BitChordApp(
                                         Icon(
                                             Icons.Rounded.MoreHoriz,
                                             contentDescription = stringResource(R.string.more),
-                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            tint = if (isAlbumDetailVisible) Color.White else MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }
@@ -4895,6 +4942,7 @@ private fun BitChordApp(
                 }
             }
 
+        }
         }
 
         val playerRaised = showNowPlaying && playerSong != null

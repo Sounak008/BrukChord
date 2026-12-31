@@ -1,17 +1,11 @@
 package com.music.bitchord.ui.player
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Mic
@@ -120,6 +115,7 @@ internal fun LyricsToggles(
     left: Boolean,
     enabled: Boolean = true,
     onKaraokeTouch: () -> Unit = {},
+    inlineKaraoke: Boolean = false,
 ) {
     val hasLyrics = enabled && !lyrics.isNullOrEmpty()
     val translate = @Composable {
@@ -143,22 +139,37 @@ internal fun LyricsToggles(
                 translate()
             }
         }
-        karaoke -> KaraokeControl(enabled = enabled, onTouch = onKaraokeTouch)
+        karaoke -> KaraokeControl(
+            enabled = enabled,
+            onTouch = onKaraokeTouch,
+            inline = inlineKaraoke,
+        )
         else -> translate()
     }
 }
 
 /**
  * Karaoke's mic. Tapping it turns Karaoke on and off; while it is on, an iOS Control Center /
- * Apple Music Sing style vertical capsule slider rises above it (1 large vocal slider by default,
- * or 4 vertical stem pills when 4-stem Karaoke is enabled in Settings).
+ * Apple Music Sing style vertical capsule slider rises above it (4 vertical stem pills when
+ * running SCNet stems, or 1 large vocal slider when running Open-Unmix vocals-only fallback).
+ *
+ * Uses the inline expansion/visibility motion from rtwruv.apk (`Lfy3` / `Ley3` / `Lag2`):
+ *  - expansion: spring(0.72, 250) in / spring(0.78, 290) out
+ *  - visibility alpha: tween(140) in / tween(240) out
+ *  - Rendered inline in portrait (no separate Popup window) so it shares the parent's alpha
+ *    and frame clock cleanly without abrupt window unmounts.
  */
 @Composable
-internal fun KaraokeControl(enabled: Boolean = true, onTouch: () -> Unit = {}) {
+internal fun KaraokeControl(
+    enabled: Boolean = true,
+    onTouch: () -> Unit = {},
+    inline: Boolean = false,
+) {
     val settings = PlayerSettings
     val on by settings.karaokeEnabled.collectAsStateWithLifecycle()
-    val fourStem by settings.karaokeFourStem.collectAsStateWithLifecycle()
+    val vocalsOnly by settings.karaokeVocalsOnly.collectAsStateWithLifecycle()
     val status by settings.karaokeStatus.collectAsStateWithLifecycle()
+    val statusNote by settings.karaokeNote.collectAsStateWithLifecycle()
     val unsupported by settings.karaokeUnsupported.collectAsStateWithLifecycle()
     val chrome = LocalPlayerChrome.current
     var explaining by remember { mutableStateOf(false) }
@@ -170,7 +181,11 @@ internal fun KaraokeControl(enabled: Boolean = true, onTouch: () -> Unit = {}) {
     }
 
     val preparing = on && status == KaraokeStatus.Preparing
-    val discAlpha by animateFloatAsState(if (on) 0.34f else 0.18f, label = "karaokeDisc")
+    val discAlpha by animateFloatAsState(
+        targetValue = if (on) 0.34f else 0.18f,
+        animationSpec = spring(dampingRatio = 1f, stiffness = 405f),
+        label = "karaokeDisc",
+    )
     val tint = when {
         !enabled || unsupported -> chromeWhite(0.42f)
         on && status != KaraokeStatus.Singing && !preparing -> chromeWhite(0.42f)
@@ -185,94 +200,167 @@ internal fun KaraokeControl(enabled: Boolean = true, onTouch: () -> Unit = {}) {
     val note = when {
         unsupported -> stringResource(Res.string.karaoke_device_too_slow).takeIf { explaining }
         !on -> null
+        !statusNote.isNullOrBlank() -> statusNote
         status == KaraokeStatus.NotOnThisOutput -> stringResource(Res.string.karaoke_not_on_output)
         status == KaraokeStatus.Failed -> stringResource(Res.string.karaoke_failed)
         preparing -> stringResource(Res.string.karaoke_preparing)
         else -> null
     }
-    Box(
-        modifier = Modifier
-            .size(DISC)
-            .clip(CircleShape)
-            .additiveChrome(chrome)
-            .background(Color.White.copy(alpha = discAlpha))
-            .clickable(
-                enabled = enabled,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {
-                    onTouch()
-                    if (unsupported) explaining = true else settings.setKaraokeEnabled(!on)
-                },
-            )
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (preparing) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = tint, strokeWidth = 1.7.dp)
+    val panelVisible = enabled && (on || note != null)
+    val showSlidersNow = enabled && on && !unsupported
+    // Snapshot the last visible panel contents so closing Karaoke animates the
+    // slider and status note out instead of unmounting them on frame 0 and
+    // leaving an empty box to fade.
+    val held = remember { HeldPanelState(showSlidersNow, note) }
+    if (panelVisible) {
+        held.showSliders = showSlidersNow
+        held.note = note
+    }
+
+    val expansion = remember { Animatable(if (panelVisible) 1f else 0f) }
+    val visibility = remember { Animatable(if (panelVisible) 1f else 0f) }
+    LaunchedEffect(panelVisible) {
+        if (panelVisible) {
+            launch {
+                visibility.animateTo(1f, animationSpec = tween(durationMillis = MSS_REVEAL_MS))
+            }
+            launch {
+                expansion.animateTo(
+                    1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 250f),
+                )
+            }
         } else {
-            Icon(Icons.Rounded.MicExternalOn, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+            launch {
+                visibility.animateTo(0f, animationSpec = tween(durationMillis = MSS_HIDE_MS))
+            }
+            launch {
+                expansion.animateTo(
+                    0f,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 290f),
+                )
+            }
         }
-        val shown = remember { MutableTransitionState(false) }
-        shown.targetState = enabled && (on || note != null)
-        if (shown.currentState || shown.targetState) {
-            Popup(
-                popupPositionProvider = remember { AboveAnchor() },
-                properties = PopupProperties(focusable = false, clippingEnabled = false),
-            ) {
-                AnimatedVisibility(
-                    visibleState = shown,
-                    enter = fadeIn() + scaleIn(
-                        initialScale = 0.88f,
-                        transformOrigin = TransformOrigin(0.5f, 1f),
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-                    ),
-                    exit = fadeOut() + scaleOut(
-                        targetScale = 0.9f,
-                        transformOrigin = TransformOrigin(0.5f, 1f),
-                    ),
+    }
+    val density = LocalDensity.current
+    val slidePx = with(density) { MSS_SLIDE_DP.toPx() }
+    val keepPanel = panelVisible || visibility.value > 0.005f || expansion.value > 0.01f
+    LaunchedEffect(keepPanel) {
+        if (!keepPanel) {
+            held.showSliders = false
+            held.note = null
+        }
+    }
+
+    val panelContent: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier.graphicsLayer {
+                val p = expansion.value.coerceAtLeast(0f)
+                alpha = visibility.value.coerceIn(0f, 1f)
+                scaleX = 0.86f + 0.14f * p
+                scaleY = 0.80f + 0.20f * p
+                translationY = (1f - p) * slidePx
+                // Centered above the 34dp mic disc sitting at the right edge of the 52dp capsule.
+                transformOrigin = TransformOrigin(0.67f, 1f)
+            },
+        ) {
+            KaraokeSliderPanel(
+                showSliders = if (panelVisible) showSlidersNow else held.showSliders,
+                vocalsOnly = true,
+                note = if (panelVisible) note else held.note,
+                onTouch = onTouch,
+            )
+        }
+    }
+
+    val micButton: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .size(DISC)
+                .clip(CircleShape)
+                .additiveChrome(chrome)
+                .background(Color.White.copy(alpha = discAlpha))
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {
+                        onTouch()
+                        if (unsupported) explaining = true else settings.setKaraokeEnabled(!on)
+                    },
+                )
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (preparing) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = tint, strokeWidth = 1.7.dp)
+            } else {
+                Icon(Icons.Rounded.MicExternalOn, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+            }
+            if (!inline && keepPanel) {
+                Popup(
+                    popupPositionProvider = remember { AboveAnchor() },
+                    properties = PopupProperties(focusable = false, clippingEnabled = false),
                 ) {
-                    KaraokeSliderPanel(
-                        showSliders = on && !unsupported,
-                        fourStem = fourStem,
-                        note = note,
-                        onTouch = onTouch,
-                    )
+                    panelContent()
                 }
             }
         }
+    }
+
+    if (inline) {
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.Bottom,
+        ) {
+            if (keepPanel) {
+                panelContent()
+                Spacer(Modifier.height(10.dp))
+            }
+            micButton()
+        }
+    } else {
+        micButton()
     }
 }
 
 @Composable
 private fun KaraokeSliderPanel(
     showSliders: Boolean,
-    fourStem: Boolean,
+    vocalsOnly: Boolean,
     note: String?,
     onTouch: () -> Unit,
 ) {
     val settings = PlayerSettings
     val saved by settings.karaokeMix.collectAsStateWithLifecycle()
+    val chrome = LocalPlayerChrome.current
+    val noteShape = RoundedCornerShape(14.dp)
+    val multiShape = RoundedCornerShape(24.dp)
     Column(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (note != null) {
-            Text(
-                note,
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                textAlign = TextAlign.End,
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF141416).copy(alpha = 0.72f))
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .clip(noteShape)
                     .widthIn(max = 240.dp),
-            )
+            ) {
+                CircleStyleGlassBackground(shape = noteShape, chrome = chrome)
+                Text(
+                    note,
+                    color = Color.White.copy(alpha = if (chrome) CHROME_FULL_ALPHA else 0.92f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+                Box(Modifier.matchParentSize().then(with(PlayerPlatform.host) { Modifier.liquidGlassHighlight(noteShape) }))
+            }
         }
         if (showSliders) {
-            if (!fourStem) {
+            if (vocalsOnly) {
                 val vocalStem = KaraokeStem.Vocals
                 ControlCenterPillSlider(
                     value = saved[vocalStem],
@@ -288,49 +376,49 @@ private fun KaraokeSliderPanel(
                     pillHeight = SINGLE_PILL_HEIGHT,
                     cornerRadius = SINGLE_PILL_CORNER,
                     iconSize = 24.dp,
-                    iconBottomPadding = 16.dp,
+                    iconBottomPadding = SINGLE_ICON_BOTTOM_PADDING,
                 )
             } else {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xFF121214).copy(alpha = 0.56f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    for (stem in KaraokeStem.entries) {
-                        val label = stringResource(stem.label)
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            ControlCenterPillSlider(
-                                value = saved[stem],
-                                onValueChange = {
-                                    onTouch()
-                                    settings.setKaraokeLevel(stem, it)
-                                },
-                                onTouch = onTouch,
-                                activeIcon = stem.icon,
-                                mutedIcon = if (stem == KaraokeStem.Vocals) Icons.Rounded.MicOff else stem.icon,
-                                contentDescription = label,
-                                pillWidth = MULTI_PILL_WIDTH,
-                                pillHeight = MULTI_PILL_HEIGHT,
-                                cornerRadius = MULTI_PILL_CORNER,
-                                iconSize = 19.dp,
-                                iconBottomPadding = 12.dp,
-                            )
-                            Text(
-                                text = label,
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                            )
+                Box(modifier = Modifier.clip(multiShape)) {
+                    CircleStyleGlassBackground(shape = multiShape, chrome = chrome)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        for (stem in KaraokeStem.entries) {
+                            val label = stringResource(stem.label)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                ControlCenterPillSlider(
+                                    value = saved[stem],
+                                    onValueChange = {
+                                        onTouch()
+                                        settings.setKaraokeLevel(stem, it)
+                                    },
+                                    onTouch = onTouch,
+                                    activeIcon = stem.icon,
+                                    mutedIcon = if (stem == KaraokeStem.Vocals) Icons.Rounded.MicOff else stem.icon,
+                                    contentDescription = label,
+                                    pillWidth = MULTI_PILL_WIDTH,
+                                    pillHeight = MULTI_PILL_HEIGHT,
+                                    cornerRadius = MULTI_PILL_CORNER,
+                                    iconSize = 19.dp,
+                                    iconBottomPadding = 12.dp,
+                                )
+                                Text(
+                                    text = label,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
+                    Box(Modifier.matchParentSize().then(with(PlayerPlatform.host) { Modifier.liquidGlassHighlight(multiShape) }))
                 }
             }
         }
@@ -338,12 +426,9 @@ private fun KaraokeSliderPanel(
 }
 
 /**
- * Replicates the iOS Control Center Volume / Brightness (and Apple Music Sing) vertical capsule:
- * - Translucent dark capsule track with subtle glass rim
- * - Crisp solid white fill rising from the bottom
- * - Relative vertical dragging anywhere on the pill + tap on the icon zone to toggle mute/restore
- * - Active press magnification spring & endpoint rubber-band vertical stretch + haptics
- * - Dynamic dual-contrast icon at the bottom (dark over white fill, light over uncovered dark track)
+ * Apple Music Sing vertical vocal capsule using the exact background rendering
+ * of the language and karaoke circle buttons (`additiveChrome` + translucent white)
+ * plus the app's existing lightweight Liquid Glass highlight rim when enabled.
  */
 @Composable
 private fun ControlCenterPillSlider(
@@ -359,6 +444,7 @@ private fun ControlCenterPillSlider(
     iconSize: Dp,
     iconBottomPadding: Dp,
 ) {
+    val chrome = LocalPlayerChrome.current
     var level by remember { mutableFloatStateOf(value.coerceIn(0f, 1f)) }
     LaunchedEffect(value) { level = value.coerceIn(0f, 1f) }
     var beforeMute by remember { mutableFloatStateOf(1f) }
@@ -376,7 +462,7 @@ private fun ControlCenterPillSlider(
 
     val pressScale by animateFloatAsState(
         targetValue = if (interacting) 1.055f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 200f),
         label = "ccPillPressScale",
     )
     val animatedLevel by animateFloatAsState(
@@ -416,8 +502,6 @@ private fun ControlCenterPillSlider(
                 transformOrigin = TransformOrigin(0.5f, rubberPivotY)
             }
             .clip(shape)
-            .background(Color(0xFF1C1C1E).copy(alpha = 0.68f))
-            .border(0.85.dp, Color.White.copy(alpha = 0.16f), shape)
             .onSizeChanged { if (it.height > 0) heightPx = it.height.toFloat() }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -485,13 +569,16 @@ private fun ControlCenterPillSlider(
                 setProgress { applyLevel(it); true }
             },
     ) {
-        // Bottom-to-top crisp white fill matching iOS Control Center volume/brightness slider
+        // Exact same background rendering as the language and karaoke circle buttons.
+        CircleStyleGlassBackground(shape = shape, chrome = chrome)
+
+        // Bottom-to-top crisp white fill matching Apple Music Sing's vocal slider.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(pillHeight * displayLevel)
-                .background(Color.White.copy(alpha = 0.96f)),
+                .background(Color.White.copy(alpha = 0.94f)),
         )
 
         // Base icon (light, visible whenever white fill drops below icon height)
@@ -505,7 +592,7 @@ private fun ControlCenterPillSlider(
             Icon(
                 imageVector = glyph,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.85f),
+                tint = Color.White.copy(alpha = 0.88f),
                 modifier = Modifier.size(iconSize),
             )
         }
@@ -526,12 +613,38 @@ private fun ControlCenterPillSlider(
             Icon(
                 imageVector = glyph,
                 contentDescription = null,
-                tint = Color(0xFF1C1C1E),
+                tint = Color(0xFF141416).copy(alpha = 0.92f),
                 modifier = Modifier.size(iconSize),
             )
         }
+
+        // App's existing Liquid Glass rim (Highlight.Default when enabled; no-op otherwise).
+        val rim = with(PlayerPlatform.host) { Modifier.liquidGlassHighlight(shape) }
+        Box(Modifier.matchParentSize().then(rim))
     }
 }
+
+private class HeldPanelState(
+    var showSliders: Boolean,
+    var note: String?,
+)
+
+/** Matches [RomanizationToggleButton], [TranslationToggleButton] and the karaoke mic disc. */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.CircleStyleGlassBackground(
+    shape: CornerBasedShape,
+    chrome: Boolean,
+) {
+    Box(
+        Modifier
+            .matchParentSize()
+            .clip(shape)
+            .additiveChrome(chrome)
+            .background(Color.White.copy(alpha = CIRCLE_BG_ALPHA)),
+    )
+}
+
+private const val CIRCLE_BG_ALPHA = 0.18f
 
 private val KaraokeStem.label: StringResource
     get() = when (this) {
@@ -625,10 +738,15 @@ private class AboveAnchor : PopupPositionProvider {
 }
 
 private val DISC = 34.dp
-private val SINGLE_PILL_WIDTH = 58.dp
-private val SINGLE_PILL_HEIGHT = 176.dp
-private val SINGLE_PILL_CORNER = 24.dp
+private val SINGLE_PILL_WIDTH = 52.dp
+private val SINGLE_PILL_HEIGHT = 172.dp
+private val SINGLE_PILL_CORNER = 26.dp
+// Centers the 24dp mic concentric with the 26dp bottom capsule radius: 26 - 12 = 14dp.
+private val SINGLE_ICON_BOTTOM_PADDING = 14.dp
 private val MULTI_PILL_WIDTH = 46.dp
 private val MULTI_PILL_HEIGHT = 146.dp
 private val MULTI_PILL_CORNER = 18.dp
 private const val EXPLAIN_MS = 4_000L
+private const val MSS_REVEAL_MS = 140
+private const val MSS_HIDE_MS = 240
+private val MSS_SLIDE_DP = 18.dp

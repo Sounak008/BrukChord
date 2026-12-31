@@ -1761,24 +1761,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadAccount() {
         val identity = listenerKey()
+        val requestIdentity = Innertube.identity
         viewModelScope.launch {
-            val account = YtMusicRepository.account().getOrNull()
+            val result = YtMusicRepository.accountWithPremiumState().getOrNull()
+            val account = result?.first
+            val premiumState = result?.second
             if (identity != listenerKey()) return@launch
-            _account.value = account
+            if (premiumState != null && requestIdentity == Innertube.identity) {
+                AppSettings.setYoutubePremiumDetected(premiumState, requestIdentity)
+            }
+            val resolvedAccount = account?.let {
+                if (it.isPremium || !AppSettings.youtubePremiumDetected.value) it
+                else it.copy(isPremium = true)
+            }
+            _account.value = resolvedAccount
             // A channel picked in the in-app browser arrives as ids and nothing
             // else — the page's `ytcfg` never says what the channel is called.
             // The account menu, asked *as* that channel, answers with its name,
             // which is what the settings row needs to show.
-            if (account != null && _selectedChannelKey.value != null) {
-                _selectedChannelName.value = account.name
+            if (resolvedAccount != null && _selectedChannelKey.value != null) {
+                _selectedChannelName.value = resolvedAccount.name
                 val accountId = _activeAccountId.value
                 val profileId = _activeProfileId.value
                 val session = accountId?.let { id -> authStore.sessions.firstOrNull { it.accountId == id } }
                 val updated = session?.let { saved -> saved.copy(
-                    name = account.name, email = account.email,
+                    name = resolvedAccount.name, email = resolvedAccount.email,
                     profiles = saved.profiles.map { profile ->
                         if (profile.profileId == profileId) profile.copy(
-                            name = account.name, handle = account.email, avatar = account.thumbnailUrl,
+                            name = resolvedAccount.name, handle = resolvedAccount.email, avatar = resolvedAccount.thumbnailUrl,
                         ) else profile
                     },
                 ) }
@@ -3864,6 +3874,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
             // Every resolver verdict and personalised page belongs to the
             // identity that was active before validation succeeded.
+            AppSettings.setYoutubePremiumDetected(account.isPremium)
             StreamResolver.onSessionChanged()
             if (wasSignedIn) clearListenerState()
             reloadForAccount()
@@ -3906,6 +3917,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Innertube.selectChannel(profile.pageId, profile.dataSyncId, profile.authUser)
         _selectedChannelKey.value = profile.profileId
         _selectedChannelName.value = profile.name
+        AppSettings.syncYoutubePremiumForIdentity()
         StreamResolver.onSessionChanged()
         clearListenerState(restoreCached = true)
         reloadForAccount()
@@ -3959,6 +3971,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _selectedChannelKey.value = profile.profileId
                 _selectedChannelName.value = profile.name
                 _signedIn.value = AuthStore.hasApiSid(session.cookie)
+                AppSettings.syncYoutubePremiumForIdentity()
                 StreamResolver.onSessionChanged()
                 clearListenerState(restoreCached = true)
                 reloadForAccount()
@@ -4103,6 +4116,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // The mirror image: verdicts reached with a session in hand say nothing
         // about what an anonymous walk will be told, and the clients stood down
         // for refusing the session deserve a fresh hearing without it.
+        AppSettings.setYoutubePremiumDetected(false, null)
         StreamResolver.onSessionChanged()
         _signedIn.value = false
         _account.value = null

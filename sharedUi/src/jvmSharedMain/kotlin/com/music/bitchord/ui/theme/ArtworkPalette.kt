@@ -47,8 +47,16 @@ import kotlin.math.sqrt
  */
 @Immutable
 data class ArtworkPalette(
-    /** The page's background wash. */
+    /**
+     * The page's background wash.
+     */
     val background: Color,
+    /**
+     * Flat background for album pages: the straight RGB average of the two
+     * largest distinct swatches in the album art, capped only when near-white
+     * so white foreground text and controls stay readable.
+     */
+    val albumBackground: Color = background,
     /**
      * The colour the artwork's own bottom edge blurs down to.
      *
@@ -116,6 +124,7 @@ fun rememberArtworkPalette(
 
     val target = seed?.toPalette(dark) ?: ArtworkPalette(
         background = scheme.background,
+        albumBackground = scheme.background,
         wash = scheme.background,
         elevated = scheme.surfaceVariant,
         accent = scheme.primary,
@@ -131,6 +140,7 @@ fun rememberArtworkPalette(
     }
     return ArtworkPalette(
         background = animateColorAsState(target.background, spec, label = "tintBackground").value,
+        albumBackground = animateColorAsState(target.albumBackground, spec, label = "tintAlbumBackground").value,
         wash = animateColorAsState(target.wash, spec, label = "tintWash").value,
         elevated = animateColorAsState(target.elevated, spec, label = "tintElevated").value,
         accent = animateColorAsState(target.accent, spec, label = "tintAccent").value,
@@ -199,6 +209,7 @@ private const val TINT_FADE_MS = 260
  */
 private data class Seed(
     val dominant: Color,
+    val twoColorAverage: Color,
     val vibrant: Color,
     val edge: Color,
     val topBandLuminance: Float,
@@ -218,7 +229,9 @@ private fun seedOf(bitmap: ImageBitmap): Seed? {
     if (all.isEmpty()) return null
     val accentCandidates = swatches(clearFilters = false).ifEmpty { all }
 
-    val dominant = all.maxBy { it.population }
+    val byPopulation = all.sortedByDescending { it.population }
+    val dominant = byPopulation.first()
+    val twoColorAverage = averageTopTwoSwatches(byPopulation.map { it.rgb })
     // The accent has to earn its place twice over: a colour nobody sees enough
     // of reads as arbitrary, and a grey one isn't an accent at all. Scoring on
     // saturation against the *square root* of population is what stops a sleeve
@@ -229,6 +242,7 @@ private fun seedOf(bitmap: ImageBitmap): Seed? {
     }
     return Seed(
         dominant = Color(dominant.rgb),
+        twoColorAverage = twoColorAverage,
         vibrant = Color(vibrant.rgb),
         edge = bitmap.bottomEdgeColor(),
         topBandLuminance = bitmap.topBandRelativeLuminance(),
@@ -236,11 +250,49 @@ private fun seedOf(bitmap: ImageBitmap): Seed? {
 }
 
 /**
+ * Averages the two largest swatches from a population-sorted list.
+ *
+ * When a smooth gradient splits into near-identical boxes in median cut, we
+ * skip negligible duplicates so the average blends the artwork's two genuinely
+ * biggest color areas rather than collapsing onto one shade.
+ */
+internal fun averageTopTwoSwatches(
+    sortedArgbByPopulation: List<Int>,
+    minDistanceSq: Int = MIN_PAIR_DISTANCE_SQ,
+): Color {
+    if (sortedArgbByPopulation.isEmpty()) return Color.Black
+    val first = sortedArgbByPopulation.first()
+    if (sortedArgbByPopulation.size == 1) return Color(first)
+    val second = sortedArgbByPopulation
+        .drop(1)
+        .firstOrNull { rgbDistanceSq(first, it) >= minDistanceSq }
+        ?: sortedArgbByPopulation[1]
+    return averageTwoColors(first, second)
+}
+
+internal fun averageTwoColors(firstArgb: Int, secondArgb: Int): Color {
+    val r = (((firstArgb shr 16) and 0xFF) + ((secondArgb shr 16) and 0xFF)) / 2
+    val g = (((firstArgb shr 8) and 0xFF) + ((secondArgb shr 8) and 0xFF)) / 2
+    val b = ((firstArgb and 0xFF) + (secondArgb and 0xFF)) / 2
+    return Color(red = r, green = g, blue = b)
+}
+
+private fun rgbDistanceSq(a: Int, b: Int): Int {
+    val dr = ((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)
+    val dg = ((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)
+    val db = (a and 0xFF) - (b and 0xFF)
+    return dr * dr + dg * dg + db * db
+}
+
+private const val MIN_PAIR_DISTANCE_SQ = 36 * 36
+
+/**
  * A seed with every note taken from the supplied colours: the page is the
  * background from top to edge, and the accent is the supplied one.
  */
 private fun ArtworkKeyColors.toSeed() = Seed(
     dominant = background,
+    twoColorAverage = background,
     vibrant = accent,
     edge = background,
     topBandLuminance = relativeLuminance(background.toArgb()),
@@ -323,7 +375,11 @@ internal fun topBandScrimAlpha(artworkLuminance: Float?): Float {
 private const val PLAYER_STATUS_SCRIM_MIN_ALPHA = 0.16f
 private const val PLAYER_STATUS_SCRIM_MAX_ALPHA = 0.65f
 
-private fun Seed.toPalette(dark: Boolean): ArtworkPalette = if (dark) {
+private fun Seed.toPalette(dark: Boolean): ArtworkPalette {
+    val albumBg = twoColorAverage.withHsl(
+        lightness = { it.coerceAtMost(ALBUM_BG_MAX_LIGHTNESS) },
+    )
+    return if (dark) {
     ArtworkPalette(
         // Deep enough that white body text clears contrast on any sleeve, but
         // not so deep the hue is gone — the whole point is that the page is
@@ -332,6 +388,7 @@ private fun Seed.toPalette(dark: Boolean): ArtworkPalette = if (dark) {
             saturation = { adaptedArtworkSaturation(it, minimum = 0.20f, maximum = 0.62f) },
             lightness = { 0.13f },
         ),
+        albumBackground = albumBg,
         // Follows the edge's own brightness within a band that stays clear of
         // white body text at the top and of [background] at the bottom: a
         // sleeve that ends dark hands over almost invisibly, one that ends
@@ -365,6 +422,7 @@ private fun Seed.toPalette(dark: Boolean): ArtworkPalette = if (dark) {
             saturation = { adaptedArtworkSaturation(it, minimum = 0.14f, maximum = 0.50f) },
             lightness = { 0.91f },
         ),
+        albumBackground = albumBg,
         wash = edge.withHsl(
             saturation = { adaptedArtworkSaturation(it, minimum = 0.12f, maximum = 0.46f) },
             lightness = { it.coerceIn(0.78f, 0.90f) },
@@ -385,7 +443,11 @@ private fun Seed.toPalette(dark: Boolean): ArtworkPalette = if (dark) {
         ),
         divider = Color.Black.copy(alpha = 0.10f),
     )
+    }
 }
+
+/** Keeps the averaged album background usable with white text on near-white covers. */
+private const val ALBUM_BG_MAX_LIGHTNESS = 0.56f
 
 /**
  * Keeps neutral artwork neutral instead of inventing a hue for it.

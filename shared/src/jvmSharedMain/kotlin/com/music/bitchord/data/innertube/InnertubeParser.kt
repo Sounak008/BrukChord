@@ -1292,7 +1292,96 @@ object InnertubeParser {
             name = name,
             email = email,
             thumbnailUrl = header.o("accountPhoto").a("thumbnails").best(),
+            isPremium = parseAccountPremiumState(response) == true,
         )
+    }
+
+    /**
+     * Infers YouTube Music Premium status from an `account/account_menu`
+     * response without relying on localized display strings:
+     *
+     * - `false`: an explicit Premium upsell link (such as `/music_premium`,
+     *   `/premium`, or `SPunlimited` with the `unlimited-B-music` params) is
+     *   present in the menu.
+     * - `true`: no upsell link is present, and the menu carries a positive
+     *   active-membership or Premium marker (such as a `paid_memberships` link
+     *   or a Premium icon/logo type).
+     * - `null`: the response is too minimal or lacks either signal to decide.
+     */
+    fun parseAccountPremiumState(response: JsonElement): Boolean? {
+        val items = collectRenderers(response, "compactLinkRenderer")
+        if (items.isEmpty()) return null
+
+        var hasPaidMembershipLink = false
+        var hasPremiumIcon = false
+        var hasUpsell = false
+        for (item in items) {
+            val iconType = item.o("icon").s("iconType").orEmpty()
+            val title = item.o("title").runs()
+                .ifBlank { item.o("title").s("simpleText").orEmpty() }
+                .lowercase()
+            val browseId = item.findString("browseId").orEmpty()
+            val canonicalBaseUrl = item.findString("canonicalBaseUrl").orEmpty().lowercase()
+            val params = item.findString("params").orEmpty()
+            val url = item.findString("url").orEmpty().lowercase()
+
+            val isPaidMembershipsTarget =
+                canonicalBaseUrl.contains("paid_memberships") ||
+                    url.contains("paid_memberships") ||
+                    browseId.contains("paid_memberships", ignoreCase = true) ||
+                    canonicalBaseUrl.contains("manage_membership") ||
+                    url.contains("manage_membership") ||
+                    title.contains("paid membership") ||
+                    title.contains("manage membership") ||
+                    title.contains("purchases and membership") ||
+                    title.contains("premium benefit")
+
+            if (isPaidMembershipsTarget) {
+                hasPaidMembershipLink = true
+                continue
+            }
+
+            val isUpsellPath =
+                canonicalBaseUrl.startsWith("/music_premium") ||
+                    canonicalBaseUrl.startsWith("/premium") ||
+                    canonicalBaseUrl.startsWith("/red") ||
+                    url.contains("/music_premium") ||
+                    url.contains("/premium") ||
+                    url.contains("/red")
+
+            val isUpsellTitle =
+                title.contains("get music premium") ||
+                    title.contains("try music premium") ||
+                    title.contains("get youtube premium") ||
+                    title.contains("try youtube premium") ||
+                    title.contains("get premium")
+
+            val isUnlimitedUpsell =
+                browseId == "SPunlimited" && params.contains(UNLIMITED_MUSIC_PARAMS_MARKER)
+
+            if (isUpsellPath || isUpsellTitle || isUnlimitedUpsell) {
+                hasUpsell = true
+                continue
+            }
+
+            if (iconType in PREMIUM_ICON_TYPES) {
+                hasPremiumIcon = true
+            }
+        }
+
+        if (hasUpsell) return false
+        if (hasPaidMembershipLink || hasPremiumIcon || hasPremiumIconType(response)) return true
+        return null
+    }
+
+    private fun hasPremiumIconType(element: JsonElement?): Boolean = when (element) {
+        is JsonObject -> {
+            val iconType = element.s("iconType")
+            (iconType != null && iconType in PREMIUM_ICON_TYPES) ||
+                element.values.any(::hasPremiumIconType)
+        }
+        is JsonArray -> element.any(::hasPremiumIconType)
+        else -> false
     }
 
     /**
@@ -1878,6 +1967,15 @@ object InnertubeParser {
      * (instead of "50 songs"), or the word right in a title like
      * "Daily Top Music Videos".
      */
+    /** Base64 marker for `unlimited-B-music` inside `SPunlimited` upsell params. */
+    private const val UNLIMITED_MUSIC_PARAMS_MARKER = "dW5saW1pdGVkLUItbXVzaWM"
+
+    private val PREMIUM_ICON_TYPES = setOf(
+        "YOUTUBE_PREMIUM",
+        "MUSIC_PREMIUM",
+        "YOUTUBE_MUSIC_PREMIUM",
+    )
+
     private val VIDEO_WORD = Regex("""\bvideos?\b""", RegexOption.IGNORE_CASE)
 }
 

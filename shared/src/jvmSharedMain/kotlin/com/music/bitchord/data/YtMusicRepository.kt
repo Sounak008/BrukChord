@@ -593,9 +593,19 @@ object YtMusicRepository {
     }
 
     /** Signed-in profile for the settings header. Null when signed out. */
-    suspend fun account(): Result<Account> = call("account") {
-        InnertubeParser.parseAccount(Innertube.accountMenu())
+    suspend fun account(): Result<Account> = accountWithPremiumState().map { it.first }
+
+    /**
+     * Signed-in profile along with the raw Premium verdict from `account_menu`
+     * (`true` = confirmed Premium, `false` = explicit upsell seen, `null` = inconclusive).
+     */
+    suspend fun accountWithPremiumState(): Result<Pair<Account, Boolean?>> = call("account") {
+        val menu = Innertube.accountMenu()
+        val account = InnertubeParser.parseAccount(menu)
             ?: error("No account details")
+        val premiumState = InnertubeParser.parseAccountPremiumState(menu)
+        Log.d(TAG, "account menu premium verdict=$premiumState (account.isPremium=${account.isPremium})")
+        account to premiumState
     }
 
     /**

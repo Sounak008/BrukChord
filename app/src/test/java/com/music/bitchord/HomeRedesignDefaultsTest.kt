@@ -29,10 +29,9 @@ class HomeRedesignDefaultsTest {
     }
 
     @Test
-    fun `karaoke defaults to lightweight mode with optional 4-stem disabled`() {
+    fun `karaoke uses scnet stems with open-unmix vocals-only fallback`() {
         assertFalse(AppSettings.karaokeFeature.value)
-        assertFalse(AppSettings.karaokeFourStem.value)
-        assertTrue(KaraokeDevice.mayRun)
+        assertTrue(KaraokeDevice.vocalsOnly.value)
         assertEquals(AutomixModels.VOCALS.fileName, "vocals_umxhq_int8.onnx")
         assertEquals(AutomixModels.STEMS.fileName, "stems_scnet_q8.onnx")
     }

@@ -1,5 +1,6 @@
 package com.music.bitchord.ui.player
 
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -173,6 +174,14 @@ interface PlayerHost {
     fun rememberPlayerFrost(): PlayerFrost? = null
 
     /**
+     * Directional liquid glass specular highlight rim for controls that sit
+     * over the player (e.g. the karaoke vocal slider), matching the app's
+     * liquid glass material. No-op where unsupported or disabled.
+     */
+    @Composable
+    fun Modifier.liquidGlassHighlight(shape: CornerBasedShape): Modifier = this
+
+    /**
      * Whether lines can be put on a share card here. False hides the pick mode
      * altogether rather than offering a mode with nowhere to put its result.
      */
@@ -331,15 +340,17 @@ interface PlayerSettingsSource {
 
     /** Karaoke turned on in Settings: the lyrics view offers it only then. */
     val karaokeFeature: StateFlow<Boolean>
-    /** 4-stem Karaoke mode (vocals, drums, bass, instruments) vs lightweight vocal-only mode. */
-    val karaokeFourStem: StateFlow<Boolean>
     /** Karaoke, for this session only. */
     val karaokeEnabled: StateFlow<Boolean>
     /** Karaoke's four levels, each 0..1, kept across launches. */
     val karaokeMix: StateFlow<KaraokeMix>
     val karaokeStatus: StateFlow<KaraokeStatus>
-    /** This device can't run the active Karaoke engine (e.g. 4-stem on <5 GB RAM). */
+    /** Live status note (e.g. download %, loading, error reason) above the karaoke button. */
+    val karaokeNote: StateFlow<String?> get() = EMPTY_KARAOKE_NOTE
+    /** This device can't run Karaoke at all. */
     val karaokeUnsupported: StateFlow<Boolean>
+    /** Karaoke here finds the vocals alone: the phone is too slow (or short of memory) for the four stems. */
+    val karaokeVocalsOnly: StateFlow<Boolean>
 
     fun setLastPlayerScreen(value: LastPlayerScreen)
     fun setLyricsOffsetMs(value: Int)
@@ -350,6 +361,8 @@ interface PlayerSettingsSource {
 }
 
 /** The player's name for the installed host's settings, read where AppSettings used to be. */
+private val EMPTY_KARAOKE_NOTE = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
 internal val PlayerSettings: PlayerSettingsSource
     get() = PlayerPlatform.host.settings
 
@@ -448,6 +461,8 @@ class CanvasVideoSpec(
     val onCoverChanged: (Float) -> Unit,
     val bottomFade: Float,
     val bottomFadeEndPx: Float?,
+    /** Share of the clip's width, in from its end edge, over which it dissolves; replaces [bottomFade]. */
+    val endFade: Float = 0f,
     val pausedForTransition: Boolean,
     val resumeDelayMs: Long,
     val startPositionMs: Long,
@@ -499,6 +514,12 @@ fun CanvasArtworkPlayer(
     onCoverChanged: (Float) -> Unit = {},
     bottomFade: Float = 0f,
     bottomFadeEndPx: Float? = null,
+    /**
+     * Share of the clip's width, measured in from its end edge (the right, left
+     * to right), over which it dissolves — the landscape full-bleed sleeve's
+     * feather. Takes the place of [bottomFade] when set: no caller asks for both.
+     */
+    endFade: Float = 0f,
     pausedForTransition: Boolean = false,
     /** How long the clip holds still after [pausedForTransition] lifts before it plays on. */
     resumeDelayMs: Long = 0L,
@@ -535,6 +556,7 @@ fun CanvasArtworkPlayer(
             onCoverChanged = onCoverChanged,
             bottomFade = bottomFade,
             bottomFadeEndPx = bottomFadeEndPx,
+            endFade = endFade,
             pausedForTransition = pausedForTransition,
             resumeDelayMs = resumeDelayMs,
             startPositionMs = startPositionMs,

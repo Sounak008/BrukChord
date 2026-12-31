@@ -99,6 +99,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -170,8 +171,11 @@ import com.music.bitchord.ui.components.NUMBERED_ROW_DIVIDER_INSET
 import com.music.bitchord.ui.components.RowMoreButton
 import com.music.bitchord.ui.components.ROW_DIVIDER_INSET
 import com.music.bitchord.ui.components.SHELF_CARD_WIDTH
+import com.music.bitchord.ui.components.AlbumPlayingBars
 import com.music.bitchord.ui.components.SongRow
+import com.music.bitchord.ui.components.SwipeToQueueBox
 import com.music.bitchord.ui.components.SearchPlayingBars
+import com.music.bitchord.ui.graphics.ColorUtils
 import com.music.bitchord.ui.components.libraryGrid
 import com.music.bitchord.ui.components.lightweightLiquidGlass
 import com.music.bitchord.ui.components.thumbnailBorder
@@ -210,6 +214,27 @@ private const val SLEEVE_MAX_HEIGHT = 0.5f
 
 private val SLEEVE_SHAPE = RoundedCornerShape(12.dp)
 private val SLEEVE_SHADOW = 18.dp
+
+/** Apple Music-style album sleeve: slightly sleeker so tracks show above the fold. */
+private const val ALBUM_SLEEVE_FRACTION = 0.66f
+private const val ALBUM_SLEEVE_MAX_HEIGHT = 0.44f
+private val ALBUM_SLEEVE_CORNER = 16.dp
+private val ALBUM_SLEEVE_SHADOW = 22.dp
+
+/** Action row proportions for the centered Shuffle • Play • Add layout on albums. */
+private val ALBUM_SIDE_BUTTON = 52.dp
+private val ALBUM_ACTION_GAP = 14.dp
+private val ALBUM_ACTIONS_MAX_WIDTH = 316.dp
+private val ALBUM_CONTROL_FILL = Color.White.copy(alpha = 0.16f)
+private val ALBUM_CONTROL_BORDER = Color.White.copy(alpha = 0.14f)
+
+/** Album track rows: clean number column + title + duration with no trailing overflow clutter. */
+private val ALBUM_NUMBER_COL_WIDTH = 34.dp
+private val ALBUM_NUMBER_TITLE_GAP = 8.dp
+private val ALBUM_ROW_DIVIDER_INSET = PAGE_GUTTER + ALBUM_NUMBER_COL_WIDTH + ALBUM_NUMBER_TITLE_GAP
+
+/** Active-track equalizer tint matching the reference album screens. */
+private val ALBUM_PLAYING_RED = Color(0xFFFF3B5C)
 
 /**
  * The tallest a full-bleed sleeve may be, as a fraction of the page's height.
@@ -448,6 +473,15 @@ fun DetailScreen(
         imageUrl = appleArt?.heroUrl ?: page.thumbnailUrl,
         keyColors = if (disableArtistVideo) appleArt?.stillKeyColors else appleArt?.keyColors(),
     )
+    // Album pages use the average of the two largest artwork colors with clean
+    // white typography and hairline dividers, matching the reference layout.
+    val isAlbumPage = page.type == BrowseType.ALBUM ||
+        page.browseId.startsWith("MPREb") ||
+        page.browseId.startsWith("VLOLAK") ||
+        page.browseId.startsWith("OLAK")
+    val pagePalette = remember(palette, isAlbumPage) {
+        if (!isAlbumPage) palette else palette.forAlbumSurface()
+    }
 
     // Narrowing the running order in place — the release equivalent of the
     // filter box on the Local Music tab, and the one thing a long track list
@@ -496,12 +530,9 @@ fun DetailScreen(
     // rest of the page. Null on any page that is itself a reading of this
     // device — the Downloads folder, one downloaded playlist — where every row
     // qualifies and the badge would be decoration rather than information.
-    val downloadedTint = palette.accent.takeUnless { page.browseId.startsWith("local:") }
+    val downloadedTint = pagePalette.accent.takeUnless { page.browseId.startsWith("local:") }
 
-    val isAlbum = page.type == BrowseType.ALBUM ||
-        page.browseId.startsWith("MPREb") ||
-        page.browseId.startsWith("VLOLAK") ||
-        page.browseId.startsWith("OLAK")
+    val isAlbum = isAlbumPage
 
     // Animated cover art on the header, the same feature the player has.
     // Albums only: a playlist's artwork is a collage and an artist page's is a
@@ -579,11 +610,16 @@ fun DetailScreen(
     ) { targetShelf ->
         if (targetShelf == null) {
             // An artist's photograph dissolves into [ArtworkPalette.wash]; an album
-            // page takes the solid color picked up from the lowest edge of the album;
+            // page uses the average of its two largest cover colors (or the
+            // bottom-edge solid color when full-bleed motion artwork is active);
             // a playlist takes [ArtworkPalette.background].
-            // Animated cover art always goes full screen when enabled, while static (non-animated) artwork stays in squares.
             val showFullScreenAlbumArt = isAlbum && fullBleedArtwork && visibleCanvas != null
-            val pageColor = if (isArtist) palette.wash else if (showFullScreenAlbumArt) albumSolidColor else palette.background
+            val pageColor = when {
+                isArtist -> palette.wash
+                showFullScreenAlbumArt -> albumSolidColor
+                isAlbum -> palette.albumBackground
+                else -> palette.background
+            }
             BoxWithConstraints(Modifier.fillMaxSize().background(pageColor)) {
                 // Measured rather than read off the window. The player runs
                 // full-screen at every window size, so this page's own width in
@@ -596,6 +632,7 @@ fun DetailScreen(
                 val artHeight = (maxWidth / ARTIST_PHOTO_RATIO).coerceAtMost(maxHeight * 0.6f)
                 val albumArtHeight = (topBarContentPadding() + 410.dp).coerceAtMost(maxHeight * 0.70f)
                 val sleeveSize = (maxWidth * SLEEVE_FRACTION).coerceAtMost(maxHeight * SLEEVE_MAX_HEIGHT)
+                val albumSleeveSize = (maxWidth * ALBUM_SLEEVE_FRACTION).coerceAtMost(maxHeight * ALBUM_SLEEVE_MAX_HEIGHT)
                 val fullBleedSleeve = showFullScreenAlbumArt && maxWidth <= maxHeight * FULL_BLEED_MAX_HEIGHT
                 // A folder's grid view: the same column count the Library's
                 // "Show all" grids reach at this width.
@@ -630,7 +667,7 @@ fun DetailScreen(
                 }
 
                 if (reorder != null) {
-                    reorder(palette)
+                    reorder(pagePalette)
                 } else LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -641,10 +678,23 @@ fun DetailScreen(
             item(key = "header") {
                 if (isArtist) {
                     ArtistHeader(page = page, palette = palette, artHeight = artHeight, appleArt = appleArt, signature = signature)
+                } else if (isAlbum && !showFullScreenAlbumArt) {
+                    AlbumHeader(
+                        page = page,
+                        palette = pagePalette,
+                        sleeveSize = albumSleeveSize,
+                        canvas = visibleCanvas,
+                        songs = songs,
+                        onPlay = { onPlay(songs) },
+                        onShuffle = { onShuffle(songs) },
+                        onArtistClick = onArtistClick.takeIf { folder == null },
+                        onToggleLibrary = onToggleLibrary,
+                        onFrameCaptured = { canvasFrame = it },
+                    )
                 } else {
                     ReleaseHeader(
                         page = page,
-                        palette = palette,
+                        palette = pagePalette,
                         sleeveSize = sleeveSize,
                         fullBleed = fullBleedSleeve,
                         canvas = visibleCanvas,
@@ -670,7 +720,7 @@ fun DetailScreen(
                         onClose = closeSearch,
                         autoFocus = focusSearch,
                         onFocused = { focusSearch = false },
-                        palette = palette,
+                        palette = pagePalette,
                         type = page.type,
                     )
                 }
@@ -732,14 +782,14 @@ fun DetailScreen(
                             if (isArtist) R.string.about_artist else R.string.about_album,
                         ),
                         text = description?.takeIf { it.isNotBlank() },
-                        palette = palette,
+                        palette = pagePalette,
                         horizontalPadding = if (isArtist) ARTIST_CONTENT_GUTTER else ABOUT_GUTTER,
                         stats = if (hasStats) {
                             {
                                 ArtistStatsRow(
                                     subscriberCountText = page.subscriberCountText,
                                     monthlyListenerCount = page.monthlyListenerCount,
-                                    palette = palette,
+                                    palette = pagePalette,
                                 )
                             }
                         } else {
@@ -750,7 +800,7 @@ fun DetailScreen(
                                 AboutSignature(
                                     signature = sig,
                                     name = page.title,
-                                    palette = palette,
+                                    palette = pagePalette,
                                     horizontalPadding = ARTIST_CONTENT_GUTTER,
                                 )
                             }
@@ -759,7 +809,7 @@ fun DetailScreen(
                     }
                 }
             }
-            if (!isArtist) aboutItem()
+            if (!isArtist && !isAlbum) aboutItem()
 
             when (val state = page.songs) {
                 is UiState.Loading -> detailSkeleton(isArtist)
@@ -834,35 +884,55 @@ fun DetailScreen(
                     ) { position, entry ->
                         val song = entry.value
                         val isCurrent = isCurrentRow(song)
-                        SongRow(
-                            song = if (numbered) {
-                                song
-                            } else {
-                                song.copy(thumbnailUrl = song.thumbnailUrl ?: page.thumbnailUrl)
-                            },
-                            onClick = {
-                                onSongClick(queue, position)
-                            },
-                            onLongPress = { onSongLongPress(song) },
-                            onSwipeToQueue = { onSongSwipe(song) },
-                            rowBackground = Color.Transparent,
-                            // The track's place on the release, not its place in
-                            // what the filter — or a sort — left standing.
-                            trackNumber = originalTrackNumbers[song.videoId].takeIf { numbered },
-                            subtitleColor = palette.onBackgroundVariant,
-                            downloadedTint = downloadedTint,
-                            isCurrent = isCurrent,
-                            isPlaying = isCurrent && isPlaying,
-                            activeTint = palette.accent,
-                            searchPlayingStyle = true,
-                        )
+                        if (isAlbum && folder == null) {
+                            AlbumTrackRow(
+                                song = song,
+                                trackNumber = originalTrackNumbers[song.videoId] ?: (entry.index + 1),
+                                palette = pagePalette,
+                                pageColor = pageColor,
+                                downloadedTint = downloadedTint,
+                                isCurrent = isCurrent,
+                                isPlaying = isCurrent && isPlaying,
+                                onClick = { onSongClick(queue, position) },
+                                onLongPress = { onSongLongPress(song) },
+                                onSwipeToQueue = { onSongSwipe(song) },
+                            )
+                        } else {
+                            SongRow(
+                                song = if (numbered) {
+                                    song
+                                } else {
+                                    song.copy(thumbnailUrl = song.thumbnailUrl ?: page.thumbnailUrl)
+                                },
+                                onClick = {
+                                    onSongClick(queue, position)
+                                },
+                                onLongPress = { onSongLongPress(song) },
+                                onSwipeToQueue = { onSongSwipe(song) },
+                                rowBackground = Color.Transparent,
+                                // The track's place on the release, not its place in
+                                // what the filter — or a sort — left standing.
+                                trackNumber = originalTrackNumbers[song.videoId].takeIf { numbered },
+                                subtitleColor = pagePalette.onBackgroundVariant,
+                                downloadedTint = downloadedTint,
+                                isCurrent = isCurrent,
+                                isPlaying = isCurrent && isPlaying,
+                                activeTint = pagePalette.accent,
+                                searchPlayingStyle = true,
+                            )
+                        }
                         if (position < matches.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(
-                                    start = if (numbered) NUMBERED_ROW_DIVIDER_INSET else ROW_DIVIDER_INSET,
+                                    start = when {
+                                        isAlbum && folder == null -> ALBUM_ROW_DIVIDER_INSET
+                                        numbered -> NUMBERED_ROW_DIVIDER_INSET
+                                        else -> ROW_DIVIDER_INSET
+                                    },
+                                    end = if (isAlbum && folder == null) PAGE_GUTTER else 0.dp,
                                 ),
                                 thickness = 0.5.dp,
-                                color = palette.divider,
+                                color = pagePalette.divider,
                             )
                         }
                     }
@@ -932,7 +1002,12 @@ fun DetailScreen(
                     }
                 }
             }
-            if (isArtist) aboutItem()
+            if (isArtist || isAlbum) {
+                if (isAlbum && showAbout) {
+                    item(key = "about-spacer") { Spacer(Modifier.height(24.dp)) }
+                }
+                aboutItem()
+            }
         }
 
                 if (folder != null && folderState != null && folderState.selecting) {
@@ -957,6 +1032,361 @@ fun DetailScreen(
     )
 }
 }
+}
+
+/**
+ * Palette tuned for the reference album screen: flat average-of-top-two
+ * artwork background with crisp white primary text, translucent white metadata,
+ * and subtle white hairline dividers.
+ */
+private fun ArtworkPalette.forAlbumSurface(): ArtworkPalette = copy(
+    background = albumBackground,
+    onBackground = Color.White,
+    onBackgroundVariant = Color.White.copy(alpha = 0.72f),
+    divider = Color.White.copy(alpha = 0.14f),
+    accent = albumPlayingAccent(albumBackground),
+)
+
+/**
+ * Red floating bars match the reference album screenshots; if the album's own
+ * background is already saturated red/pink, fall back to white so the active
+ * row stays legible.
+ */
+private fun albumPlayingAccent(background: Color): Color {
+    val hsl = FloatArray(3).also { ColorUtils.colorToHSL(background.toArgb(), it) }
+    val isRedBackground = (hsl[0] <= 24f || hsl[0] >= 332f) && hsl[1] >= 0.28f && hsl[2] >= 0.20f
+    return if (isRedBackground) Color.White else ALBUM_PLAYING_RED
+}
+
+/**
+ * Tinted dark ink for the white Play pill so the triangle and label echo the
+ * album background (plum on purple, forest green on sage) while keeping strong
+ * contrast on pure white.
+ */
+private fun albumPlayPillTint(background: Color): Color {
+    val hsl = FloatArray(3).also { ColorUtils.colorToHSL(background.toArgb(), it) }
+    hsl[2] = hsl[2].coerceIn(0.18f, 0.34f)
+    return Color(ColorUtils.HSLToColor(hsl))
+}
+
+/**
+ * Reference Apple Music-style album header: centered squircle cover with soft
+ * shadow and zero dimming, bold centered title, artist name, compact metadata,
+ * and the centered Shuffle • white Play pill • Add action row.
+ */
+@Composable
+private fun AlbumHeader(
+    page: DetailPage,
+    palette: ArtworkPalette,
+    sleeveSize: Dp,
+    canvas: CanvasArtwork?,
+    songs: List<Song>,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    onArtistClick: ((String, String) -> Unit)?,
+    onToggleLibrary: (() -> Unit)?,
+    onFrameCaptured: (ImageBitmap) -> Unit = {},
+) {
+    val (credit, meta) = page.headerLines(songs.size, songs.playtime())
+    val artist = songs.firstOrNull()
+    val sleeveShape = remember { RoundedCornerShape(ALBUM_SLEEVE_CORNER).continuous() }
+    val playTint = remember(palette.albumBackground) { albumPlayPillTint(palette.albumBackground) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = topBarContentPadding() + 14.dp, bottom = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(sleeveSize)
+                .shadow(
+                    elevation = ALBUM_SLEEVE_SHADOW,
+                    shape = sleeveShape,
+                    ambientColor = Color.Black.copy(alpha = 0.34f),
+                    spotColor = Color.Black.copy(alpha = 0.34f),
+                )
+                .clip(sleeveShape)
+                .background(palette.elevated)
+                .border(0.75.dp, Color.White.copy(alpha = 0.14f), sleeveShape),
+        ) {
+            var artFailed by remember(page.thumbnailUrl) { mutableStateOf(false) }
+            if (page.thumbnailUrl == null || artFailed) {
+                CoverPlaceholder(
+                    icon = page.placeholderIcon(),
+                    base = palette.elevated,
+                    tint = palette.onBackgroundVariant,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            AsyncImage(
+                model = page.thumbnailUrl.artworkAt(HEADER_ART_PX),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onState = { artFailed = it is AsyncImagePainter.State.Error },
+                modifier = Modifier.matchParentSize(),
+            )
+            canvas?.let { clip ->
+                CanvasArtworkPlayer(
+                    canvas = clip,
+                    isPlaying = true,
+                    frameCapturePx = CANVAS_FRAME_CAPTURE_PX,
+                    onFrameCaptured = onFrameCaptured,
+                    refreshFrameEveryMs = 3_000L,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+        Text(
+            text = page.title,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 23.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = HEADER_GUTTER),
+        )
+        if (credit.isNotBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = credit,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
+                color = Color.White.copy(alpha = 0.86f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(horizontal = HEADER_GUTTER)
+                    .let { m ->
+                        val id = artist?.artistId
+                        if (id == null || onArtistClick == null) {
+                            m
+                        } else {
+                            m.clip(RoundedCornerShape(6.dp))
+                                .clickable { onArtistClick(id, artist.artist) }
+                        }
+                    },
+            )
+        }
+        if (meta.isNotBlank()) {
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = Color.White.copy(alpha = 0.78f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = HEADER_GUTTER),
+            )
+        }
+
+        if (songs.isNotEmpty()) {
+            val library = page.library?.takeIf { onToggleLibrary != null }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier
+                    .widthIn(max = ALBUM_ACTIONS_MAX_WIDTH)
+                    .fillMaxWidth()
+                    .padding(horizontal = PAGE_GUTTER),
+                horizontalArrangement = Arrangement.spacedBy(ALBUM_ACTION_GAP),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AlbumActionCircle(
+                    icon = BitChordIcons.Shuffle,
+                    contentDescription = stringResource(R.string.shuffle),
+                    onClick = onShuffle,
+                    haptic = Haptic.Resume,
+                )
+                AlbumPlayPill(
+                    label = stringResource(R.string.play),
+                    tint = playTint,
+                    onClick = onPlay,
+                    modifier = Modifier.weight(1f),
+                )
+                if (library != null) {
+                    AlbumActionCircle(
+                        icon = if (library.saved) BitChordIcons.Check else BitChordIcons.Plus,
+                        contentDescription = stringResource(
+                            if (library.saved) R.string.remove_from_library else R.string.add_to_library,
+                        ),
+                        onClick = { onToggleLibrary?.invoke() },
+                        haptic = if (library.saved) Haptic.ToggleOff else Haptic.ToggleOn,
+                    )
+                } else {
+                    AlbumActionCircle(
+                        icon = BitChordIcons.Plus,
+                        contentDescription = stringResource(R.string.add_to_library),
+                        onClick = {},
+                        enabled = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumActionCircle(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    haptic: Haptic = Haptic.Tap,
+    enabled: Boolean = true,
+) {
+    val haptics = rememberHaptics()
+    Box(
+        modifier = Modifier
+            .size(ALBUM_SIDE_BUTTON)
+            .alpha(if (enabled) 1f else DISABLED_ACTION_ALPHA)
+            .clip(CircleShape)
+            .background(ALBUM_CONTROL_FILL, CircleShape)
+            .liquidGlassRim(CircleShape)
+            .border(0.75.dp, ALBUM_CONTROL_BORDER, CircleShape)
+            .clickable(enabled = enabled) {
+                haptics.play(haptic)
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+@Composable
+private fun AlbumPlayPill(
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = rememberHaptics()
+    Row(
+        modifier = modifier
+            .height(ALBUM_SIDE_BUTTON)
+            .clip(CircleShape)
+            .background(Color.White)
+            .clickable {
+                haptics.play(Haptic.Resume)
+                onClick()
+            }
+            .padding(horizontal = 24.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = BitChordIcons.Play,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = tint,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Clean single-line album track row matching the reference screens: track
+ * number (or unboxed playing bars), title with explicit badge, and duration
+ * aligned to the right edge. Long-press and swipe-to-queue stay wired.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AlbumTrackRow(
+    song: Song,
+    trackNumber: Int,
+    palette: ArtworkPalette,
+    pageColor: Color,
+    downloadedTint: Color?,
+    isCurrent: Boolean,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+    onSwipeToQueue: () -> Unit,
+) {
+    SwipeToQueueBox(onSwipeToQueue = onSwipeToQueue) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(pageColor)
+                .longPressMenuClickable(
+                    onClick = onClick,
+                    onLongClick = onLongPress,
+                    liftPadding = PaddingValues(horizontal = PAGE_GUTTER),
+                )
+                .padding(horizontal = PAGE_GUTTER, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.width(ALBUM_NUMBER_COL_WIDTH),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isCurrent) {
+                    AlbumPlayingBars(tint = palette.accent, isPlaying = isPlaying)
+                } else {
+                    Text(
+                        text = "$trackNumber",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                        color = Color.White.copy(alpha = 0.62f),
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.width(ALBUM_NUMBER_TITLE_GAP))
+            ExplicitSongTitle(
+                song = song,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 16.sp,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.94f),
+                badgeColor = Color.White.copy(alpha = 0.68f),
+                modifier = Modifier.weight(1f),
+            )
+            if (downloadedTint != null) {
+                Spacer(Modifier.width(6.dp))
+                DownloadedBadge(song.videoId, Color.White.copy(alpha = 0.72f))
+            }
+            song.durationText?.let { duration ->
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = duration,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.62f),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -1054,12 +1484,6 @@ private fun ReleaseHeader(
                         modifier = Modifier.matchParentSize(),
                     )
                 }
-                // Noticeable dimming overlay for better contrast and readability of surrounding text
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.38f)),
-                )
             }
         }
 
@@ -1551,12 +1975,6 @@ private fun AlbumPageBackground(
                     modifier = Modifier.matchParentSize(),
                 )
             }
-            // Noticeable dimming overlay for better readability of header titles
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(Color.Black.copy(alpha = 0.38f)),
-            )
         }
     }
 }

@@ -741,8 +741,44 @@ fun SearchPlayingBars(modifier: Modifier = Modifier) {
     // Time in motion rather than an animation per bar: read only in the draw
     // below, so a frame of it redraws this canvas and never recomposes or
     // re-lays out the row it sits in.
+    // The plate is a fixed square so only the bars move, never the box around them.
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.52f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        PlayingBarsCanvas(tint = Color.White, animated = true)
+    }
+}
+
+/**
+ * Unboxed three-bar equalizer used in album track number slots, matching the
+ * clean floating indicator in the Apple Music album screen.
+ */
+@Composable
+fun AlbumPlayingBars(
+    tint: Color,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.size(20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        PlayingBarsCanvas(tint = tint, animated = isPlaying)
+    }
+}
+
+@Composable
+private fun PlayingBarsCanvas(
+    tint: Color,
+    animated: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val elapsedNanos = remember { mutableLongStateOf(0L) }
-    val running = LocalPlayingBarsMotion.current
+    val running = animated && LocalPlayingBarsMotion.current
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
         var last = Long.MIN_VALUE
@@ -754,28 +790,23 @@ fun SearchPlayingBars(modifier: Modifier = Modifier) {
             delay(MOTION_FRAME_GAP_MS)
         }
     }
-    // The plate is a fixed square so only the bars move, never the box around them.
-    Box(
-        modifier = modifier
-            .size(24.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color.Black.copy(alpha = 0.52f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.size(width = 13.dp, height = 14.dp)) {
-            val barWidth = 3.dp.toPx()
-            val step = barWidth + 2.dp.toPx()
-            val corner = CornerRadius(minOf(2.dp.toPx(), barWidth / 2f))
-            val ms = elapsedNanos.longValue / 1_000_000L
-            PLAYING_BAR_MINIMUMS.forEachIndexed { index, minimum ->
-                val height = size.height * playingBarHeight(index, minimum, ms)
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(index * step, size.height - height),
-                    size = Size(barWidth, height),
-                    cornerRadius = corner,
-                )
+    Canvas(modifier.size(width = 13.dp, height = 14.dp)) {
+        val barWidth = 3.dp.toPx()
+        val step = barWidth + 2.dp.toPx()
+        val corner = CornerRadius(minOf(2.dp.toPx(), barWidth / 2f))
+        val ms = elapsedNanos.longValue / 1_000_000L
+        PLAYING_BAR_MINIMUMS.forEachIndexed { index, minimum ->
+            val height = if (animated) {
+                size.height * playingBarHeight(index, minimum, ms)
+            } else {
+                size.height * minimum
             }
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(index * step, size.height - height),
+                size = Size(barWidth, height),
+                cornerRadius = corner,
+            )
         }
     }
 }
