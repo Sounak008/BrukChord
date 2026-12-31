@@ -334,6 +334,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.webkit:webkit:1.14.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // ---- Android TV (Compose for TV) ----
@@ -448,6 +449,10 @@ dependencies {
 
     // ---- SMB file shares: pure-Java SMB2/3 client (listing + streaming) ----
     implementation("com.hierynomus:smbj:0.15.0")
+
+    // ---- Karaoke: ExecuTorch 1.5.1 for neri-vocal-separation (nvs-p-v5 / nvs-m-v1) ----
+    // The TV compiles the phone's PlaybackService, which instantiates NvsVocalEngine.
+    implementation("org.pytorch:executorch-android:1.5.1")
 
     // ---- Automix: on-device beat/downbeat model (Beat This!, MIT-licensed) ----
     // onnxruntime-android 1.28.0 with libonnxruntime.so rebuilt from the same
