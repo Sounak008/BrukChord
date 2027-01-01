@@ -2329,9 +2329,22 @@ object AudioCache {
     ) : MediaDataSource() {
         private var isOpen = false
         private var openPosition = -1L
+        private val readAhead = ByteArray(READ_AHEAD_BYTES)
+        private var bufStart = -1L
+        private var bufLen = 0
 
         override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
             if (size == 0) return 0
+            if (position < 0) return -1
+            // Serve small EBML/MP4/header reads straight from the sliding window so
+            // MediaExtractor does not close and reopen SimpleCache thousands of times
+            // while seeking through a cached track.
+            if (bufLen > 0 && position >= bufStart && position < bufStart + bufLen) {
+                val avail = (bufStart + bufLen - position).toInt()
+                val copyLen = minOf(size, avail)
+                System.arraycopy(readAhead, (position - bufStart).toInt(), buffer, offset, copyLen)
+                return copyLen
+            }
             if (!isOpen || position != openPosition) {
                 closeUpstream()
                 val available = try {
@@ -2343,18 +2356,37 @@ object AudioCache {
                 openPosition = position
                 if (available == 0L) return -1
             }
-            val count = try {
-                dataSource.read(buffer, offset, size)
+            // Bypass read-ahead for large bulk reads that already fill the caller's buffer.
+            if (size >= READ_AHEAD_BYTES) {
+                val count = try {
+                    dataSource.read(buffer, offset, size)
+                } catch (error: IOException) {
+                    closeUpstream()
+                    return -1
+                }
+                if (count == C.RESULT_END_OF_INPUT) {
+                    closeUpstream()
+                    return -1
+                }
+                openPosition += count
+                return count
+            }
+            val filled = try {
+                dataSource.read(readAhead, 0, readAhead.size)
             } catch (error: IOException) {
                 closeUpstream()
                 return -1
             }
-            if (count == C.RESULT_END_OF_INPUT) {
+            if (filled == C.RESULT_END_OF_INPUT || filled <= 0) {
                 closeUpstream()
                 return -1
             }
-            openPosition += count
-            return count
+            bufStart = position
+            bufLen = filled
+            openPosition = position + filled
+            val copyLen = minOf(size, filled)
+            System.arraycopy(readAhead, 0, buffer, offset, copyLen)
+            return copyLen
         }
 
         override fun getSize(): Long {
@@ -2377,6 +2409,12 @@ object AudioCache {
                 runCatching { dataSource.close() }
                 isOpen = false
             }
+            bufStart = -1L
+            bufLen = 0
+        }
+
+        private companion object {
+            const val READ_AHEAD_BYTES = 64 * 1024
         }
     }
 

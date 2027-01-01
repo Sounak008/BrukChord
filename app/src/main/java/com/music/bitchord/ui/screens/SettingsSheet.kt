@@ -244,6 +244,7 @@ fun SettingsScreen(
     val smartFade by AppSettings.smartFadeEnabled.collectAsStateWithLifecycle()
     val hapticFeedback by AppSettings.hapticFeedbackEnabled.collectAsStateWithLifecycle()
     val automixModels by AutomixModels.state.collectAsStateWithLifecycle()
+    val nvsModels by com.music.bitchord.playback.karaoke.NvsModels.state.collectAsStateWithLifecycle()
     val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
     val automixSameAlbum by AppSettings.automixSameAlbum.collectAsStateWithLifecycle()
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
@@ -953,6 +954,8 @@ fun SettingsScreen(
             val automixModelTitle = stringResource(R.string.automix_model)
             row(automixModelTitle, "automix", "karaoke", "model", "download", "storage", "free space") {
                 val modelMb = (AutomixModels.totalBytes / 1_000_000).toInt()
+                val nvsPresentBytes = com.music.bitchord.playback.karaoke.NvsModels.presentBytes
+                val totalPresentMb = ((AutomixModels.presentBytes + nvsPresentBytes) / 1_000_000).toInt()
                 when (val model = automixModels) {
                     is AutomixModels.State.Downloading -> SettingsRow(
                         icon = SfIcons.Download,
@@ -982,7 +985,7 @@ fun SettingsScreen(
                         title = automixModelTitle,
                         subtitleContent = {
                             SubtitleWithAction(
-                                stringResource(R.string.automix_model_ready, (AutomixModels.presentBytes / 1_000_000).toInt()),
+                                stringResource(R.string.automix_model_ready, totalPresentMb),
                                 stringResource(R.string.delete),
                                 actionColor = MaterialTheme.colorScheme.error,
                             )
@@ -994,12 +997,26 @@ fun SettingsScreen(
                         icon = SfIcons.Download,
                         title = automixModelTitle,
                         subtitleContent = {
-                            SubtitleWithAction(
-                                stringResource(R.string.automix_model_missing),
-                                stringResource(R.string.automix_model_download, (AutomixModels.missingBytes / 1_000_000).toInt()),
-                            )
+                            if (nvsPresentBytes > 0L || nvsModels is com.music.bitchord.playback.karaoke.NvsModels.DownloadState.Ready) {
+                                SubtitleWithAction(
+                                    stringResource(R.string.automix_model_ready, totalPresentMb),
+                                    stringResource(R.string.delete),
+                                    actionColor = MaterialTheme.colorScheme.error,
+                                )
+                            } else {
+                                SubtitleWithAction(
+                                    stringResource(R.string.automix_model_missing),
+                                    stringResource(R.string.automix_model_download, (AutomixModels.missingBytes / 1_000_000).toInt()),
+                                )
+                            }
                         },
-                        onClick = AutomixModels::download,
+                        onClick = {
+                            if (nvsPresentBytes > 0L || nvsModels is com.music.bitchord.playback.karaoke.NvsModels.DownloadState.Ready) {
+                                confirmDeleteAutomixModel = true
+                            } else {
+                                AutomixModels.download()
+                            }
+                        },
                         trailing = {},
                     )
                 }
@@ -2407,7 +2424,7 @@ fun SettingsScreen(
                 Text(
                     stringResource(
                         R.string.automix_model_delete_warning,
-                        (AutomixModels.presentBytes / 1_000_000).toInt(),
+                        ((AutomixModels.presentBytes + com.music.bitchord.playback.karaoke.NvsModels.presentBytes) / 1_000_000).toInt(),
                     ),
                 )
             },
@@ -2417,6 +2434,7 @@ fun SettingsScreen(
                     AppSettings.setSmartFadeEnabled(false)
                     AppSettings.karaokeEnabled.value = false
                     AutomixModels.delete()
+                    com.music.bitchord.playback.karaoke.NvsModels.delete()
                 }) {
                     Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                 }

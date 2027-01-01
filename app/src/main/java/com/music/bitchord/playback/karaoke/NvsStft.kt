@@ -52,6 +52,9 @@ internal class NvsStft(
     private val im = FloatArray(nFft)
     private val waveOut = FloatArray(chunkSamples + nFft)
     private val winSqSum = FloatArray(chunkSamples + nFft)
+    // Staging array avoids ~2M per-element direct ByteBufferAsFloatBuffer calls per chunk,
+    // which are ~5x slower on ART than a single bulk get/put.
+    private val staging = FloatArray(PLANES * planeSize)
 
     /**
      * Computes RMS loudness gain over `[validSamples]` real stereo samples and writes the
@@ -68,8 +71,10 @@ internal class NvsStft(
         val rms = if (count > 0) sqrt(sumSq / (count * 2.0)).toFloat() else 0f
         val gain = TARGET_RMS / max(rms, RMS_FLOOR)
 
-        analyzeChannel(left, gain, rePlane = 0, imPlane = 2, out = out)
-        analyzeChannel(right, gain, rePlane = 1, imPlane = 3, out = out)
+        analyzeChannel(left, gain, rePlane = 0, imPlane = 2)
+        analyzeChannel(right, gain, rePlane = 1, imPlane = 3)
+        out.clear()
+        out.put(staging)
         out.rewind()
         return gain
     }
@@ -79,7 +84,6 @@ internal class NvsStft(
         gain: Float,
         rePlane: Int,
         imPlane: Int,
-        out: FloatBuffer,
     ) {
         val reBase = rePlane * planeSize
         val imBase = imPlane * planeSize
@@ -96,8 +100,8 @@ internal class NvsStft(
             fft(re, im, inverse = false)
             for (k in 0 until bins) {
                 val pos = k * frames + t
-                out.put(reBase + pos, re[k])
-                out.put(imBase + pos, im[k])
+                staging[reBase + pos] = re[k]
+                staging[imBase + pos] = im[k]
             }
         }
     }
@@ -107,13 +111,15 @@ internal class NvsStft(
      * (`outLeft`, `outRight`, length >= [chunkSamples]) divided by [gain].
      */
     fun synthesize(spec: FloatBuffer, gain: Float, outLeft: FloatArray, outRight: FloatArray) {
+        spec.rewind()
+        spec.get(staging)
+        spec.rewind()
         val invGain = 1f / gain
-        synthesizeChannel(spec, rePlane = 0, imPlane = 2, invGain = invGain, out = outLeft)
-        synthesizeChannel(spec, rePlane = 1, imPlane = 3, invGain = invGain, out = outRight)
+        synthesizeChannel(rePlane = 0, imPlane = 2, invGain = invGain, out = outLeft)
+        synthesizeChannel(rePlane = 1, imPlane = 3, invGain = invGain, out = outRight)
     }
 
     private fun synthesizeChannel(
-        spec: FloatBuffer,
         rePlane: Int,
         imPlane: Int,
         invGain: Float,
@@ -129,8 +135,8 @@ internal class NvsStft(
             im.fill(0f)
             for (k in 0 until bins) {
                 val pos = k * frames + t
-                re[k] = spec.get(reBase + pos)
-                im[k] = spec.get(imBase + pos)
+                re[k] = staging[reBase + pos]
+                im[k] = staging[imBase + pos]
             }
             for (k in 1 until halfFft) {
                 re[nFft - k] = re[k]

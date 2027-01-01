@@ -117,7 +117,31 @@ object NvsModels {
 
     fun readyFile(spec: Spec = preferred): File? {
         val f = fileFor(spec) ?: return null
-        return f.takeIf { it.length() == spec.bytes }
+        val ok = f.exists() && f.isFile && f.length() == spec.bytes
+        if (!ok && (_state.value as? DownloadState.Ready)?.spec?.id == spec.id) {
+            _state.value = DownloadState.Idle
+        }
+        return f.takeIf { ok }
+    }
+
+    /** Bytes currently occupied on disk by downloaded NVS karaoke models. */
+    val presentBytes: Long
+        get() = listOf(STANDARD, ULTRA).sumOf { fileFor(it)?.takeIf(File::exists)?.length() ?: 0L }
+
+    /** Cancels any active download and deletes every downloaded NVS karaoke model. */
+    fun delete() {
+        synchronized(lock) {
+            job?.cancel()
+            job = null
+            val dir = filesDir
+            if (dir != null && dir.exists()) {
+                dir.listFiles()?.forEach { f ->
+                    if (f.name.endsWith(".pte") || f.name.endsWith(".part")) f.delete()
+                }
+            }
+            _state.value = DownloadState.Idle
+        }
+        Log.i(TAG, "Deleted NVS karaoke models")
     }
 
     /** Ensures [spec] is downloaded; returns immediately if already running or present. */

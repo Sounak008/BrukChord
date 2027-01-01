@@ -960,6 +960,8 @@ class PlaybackService : MediaLibraryService() {
                 "Downloading $specLabel vocal model… ${engStatus.percent}%"
             is com.music.bitchord.playback.karaoke.NvsVocalEngine.Status.LoadingModel ->
                 "Loading $specLabel vocal model…"
+            is com.music.bitchord.playback.karaoke.NvsVocalEngine.Status.Preparing ->
+                engStatus.note
             is com.music.bitchord.playback.karaoke.NvsVocalEngine.Status.Failed ->
                 engStatus.reason
             else -> null

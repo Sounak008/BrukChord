@@ -24,10 +24,15 @@
 package com.music.bitchord.playback.smart
 
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
+import com.music.bitchord.playback.AudioOutputPolicy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
@@ -114,8 +119,8 @@ object AudioDecoder {
         abort: () -> Boolean = { false },
     ): Pair<Pcm, Double>? {
         val chunks = ArrayList<FloatArray>()
-        val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, _ ->
-            chunks += toMono(buffer, info, channels)
+        val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, _, encoding ->
+            chunks += toMono(buffer, info, channels, encoding)
         } ?: return null
         return Pcm(flatten(chunks), decoded.first) to decoded.second
     }
@@ -136,8 +141,8 @@ object AudioDecoder {
     ): Pair<StereoPcm, Double>? {
         val left = ArrayList<FloatArray>()
         val right = ArrayList<FloatArray>()
-        val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, _ ->
-            toStereo(buffer, info, channels, left, right)
+        val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, _, encoding ->
+            toStereo(buffer, info, channels, encoding, left, right)
         } ?: return null
         return StereoPcm(flatten(left), flatten(right), decoded.first) to decoded.second
     }
@@ -154,8 +159,8 @@ object AudioDecoder {
         abort: () -> Boolean = { false },
         onChunk: (samples: FloatArray, atSeconds: Double, sampleRate: Int) -> Unit,
     ): Pair<Double, Double>? =
-        decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, rate ->
-            onChunk(toMono(buffer, info, channels), info.presentationTimeUs / 1_000_000.0, rate)
+        decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, rate, encoding ->
+            onChunk(toMono(buffer, info, channels, encoding), info.presentationTimeUs / 1_000_000.0, rate)
         }
 
     /** Concatenates the decoded chunks into one contiguous buffer. */
@@ -167,6 +172,16 @@ object AudioDecoder {
             offset += chunk.size
         }
         return samples
+    }
+
+    /**
+     * Common contract for sequential stereo chunk readers used by
+     * [com.music.bitchord.playback.karaoke.NvsVocalEngine].
+     */
+    interface StereoChunkReader : AutoCloseable {
+        fun describe(): String = javaClass.simpleName
+        fun readRegion(startSec: Double, endSec: Double): Pair<StereoPcm, Double>?
+        fun canContinueTo(nextStartSec: Double): Boolean
     }
 
     /**
@@ -182,7 +197,7 @@ object AudioDecoder {
         startSeconds: Double,
         endSeconds: Double,
         abort: () -> Boolean,
-        onBuffer: (ByteBuffer, MediaCodec.BufferInfo, Int, Int) -> Unit,
+        onBuffer: (ByteBuffer, MediaCodec.BufferInfo, Int, Int, Int) -> Unit,
     ): Pair<Double, Double>? {
         if (endSeconds <= startSeconds) return null
         val extractor = MediaExtractor()
@@ -200,15 +215,14 @@ object AudioDecoder {
             val endUs = (endSeconds * 1_000_000).toLong()
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
 
-            codec = runCatching { MediaCodec.createDecoderByType(mime) }
-                .onFailure { Log.w(TAG, "No decoder for $mime", it) }
-                .getOrNull() ?: return null
+            codec = createAudioDecoder(mime) ?: return null
             codec.configure(format, null, null, 0)
             codec.start()
 
             val bufferInfo = MediaCodec.BufferInfo()
             var outputChannels = format.intOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: 1
             var outputRate = format.intOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: 0
+            var outputEncoding = format.intOrNull(MediaFormat.KEY_PCM_ENCODING) ?: C.ENCODING_PCM_16BIT
             var actualStartSeconds = -1.0
             var sawFirstSample = false
             var inputDone = false
@@ -254,6 +268,7 @@ object AudioDecoder {
                             val newFormat = codec.outputFormat
                             outputRate = newFormat.intOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: outputRate
                             outputChannels = newFormat.intOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: outputChannels
+                            outputEncoding = newFormat.intOrNull(MediaFormat.KEY_PCM_ENCODING) ?: outputEncoding
                         }
                         MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
                         else -> if (outputIndex >= 0) {
@@ -266,7 +281,7 @@ object AudioDecoder {
                                     sawFirstSample = true
                                 }
                                 codec.getOutputBuffer(outputIndex)?.let { output ->
-                                    onBuffer(output, bufferInfo, outputChannels, outputRate)
+                                    onBuffer(output, bufferInfo, outputChannels, outputRate, outputEncoding)
                                 }
                                 if (bufferInfo.presentationTimeUs > endUs) outputDone = true
                             }
@@ -288,29 +303,85 @@ object AudioDecoder {
         }
     }
 
-    /** Downmixes one 16-bit PCM output buffer to mono float in [-1, 1]. */
-    private fun toMono(buffer: ByteBuffer, info: MediaCodec.BufferInfo, channels: Int): FloatArray {
+    /**
+     * Picks a platform [MediaCodec] decoder for [mime]:
+     *  - Returns null for ALAC when FFmpeg is available, letting
+     *    [com.music.bitchord.playback.karaoke.Media3StereoReader] decode ALAC reliably.
+     *  - For FLAC, prefers software codecs and excludes Samsung's broken float codec.
+     */
+    private fun createAudioDecoder(mime: String): MediaCodec? {
+        if (mime == MimeTypes.AUDIO_ALAC && runCatching { FfmpegLibrary.supportsFormat(mime) }.getOrDefault(false)) {
+            return null
+        }
+        if (mime == MimeTypes.AUDIO_FLAC) {
+            val candidates = runCatching {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                    .filter { !it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, ignoreCase = true) } }
+                    .filterNot { AudioOutputPolicy.isUnsafeFloatFlacDecoder(it.name) }
+                    .sortedBy { info ->
+                        val lower = info.name.lowercase()
+                        if (lower.startsWith("c2.android.") || lower.startsWith("omx.google.")) 0 else 1
+                    }
+            }.getOrDefault(emptyList())
+            for (info in candidates) {
+                val created = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull()
+                if (created != null) return created
+            }
+        }
+        return runCatching { MediaCodec.createDecoderByType(mime) }
+            .onFailure { Log.w(TAG, "No decoder for $mime", it) }
+            .getOrNull()
+    }
+
+    /** Bytes per individual PCM sample for [pcmEncoding] (defaults to 2 for 16-bit). */
+    internal fun bytesPerSample(pcmEncoding: Int): Int = when (pcmEncoding) {
+        C.ENCODING_PCM_8BIT -> 1
+        C.ENCODING_PCM_24BIT -> 3
+        C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
+        else -> 2
+    }
+
+    /** Reads one normalized float sample in `[-1, 1]` from a little-endian [buffer]. */
+    internal fun readPcmSample(buffer: ByteBuffer, pcmEncoding: Int): Float = when (pcmEncoding) {
+        C.ENCODING_PCM_8BIT -> ((buffer.get().toInt() and 0xFF) - 128) / 128f
+        C.ENCODING_PCM_24BIT -> {
+            val b0 = buffer.get().toInt() and 0xFF
+            val b1 = buffer.get().toInt() and 0xFF
+            val b2 = buffer.get().toInt() // sign-extended high byte
+            (((b2 shl 16) or (b1 shl 8) or b0).toFloat()) / 8388608f
+        }
+        C.ENCODING_PCM_32BIT -> (buffer.getInt().toDouble() / 2147483648.0).toFloat()
+        C.ENCODING_PCM_FLOAT -> buffer.getFloat().let { if (it.isFinite()) it else 0f }
+        else -> buffer.getShort().toFloat() / 32768f
+    }
+
+    /** Downmixes one linear PCM output buffer (8/16/24/32-bit int or Float32) to mono float in [-1, 1]. */
+    private fun toMono(
+        buffer: ByteBuffer,
+        info: MediaCodec.BufferInfo,
+        channels: Int,
+        pcmEncoding: Int = C.ENCODING_PCM_16BIT,
+    ): FloatArray {
         val safeChannels = max(1, channels)
-        val shorts = buffer.duplicate().apply {
+        val view = buffer.duplicate().apply {
             order(ByteOrder.LITTLE_ENDIAN)
             position(info.offset)
             limit(info.offset + info.size)
-        }.asShortBuffer()
-        val frames = shorts.remaining() / safeChannels
+        }
+        val frameBytes = safeChannels * bytesPerSample(pcmEncoding)
+        val frames = view.remaining() / frameBytes
         val mono = FloatArray(frames)
-        val frame = ShortArray(safeChannels)
         for (index in 0 until frames) {
-            shorts.get(frame, 0, safeChannels)
-            var sum = 0
-            for (value in frame) sum += value
-            mono[index] = (sum / safeChannels.toFloat()) / 32768f
+            var sum = 0f
+            for (c in 0 until safeChannels) sum += readPcmSample(view, pcmEncoding)
+            mono[index] = sum / safeChannels.toFloat()
         }
         return mono
     }
 
     /**
-     * Splits one 16-bit PCM output buffer into planar left/right float in
-     * [-1, 1], appending each to its own accumulator.
+     * Splits one linear PCM output buffer (8/16/24/32-bit int or Float32) into planar
+     * left/right float in [-1, 1], appending each to its own accumulator.
      *
      * A mono source is widened by giving both sides the same samples, and
      * anything above two channels keeps only the first two: the model's input
@@ -322,26 +393,226 @@ object AudioDecoder {
         buffer: ByteBuffer,
         info: MediaCodec.BufferInfo,
         channels: Int,
+        pcmEncoding: Int = C.ENCODING_PCM_16BIT,
         left: MutableList<FloatArray>,
         right: MutableList<FloatArray>,
     ) {
         val safeChannels = max(1, channels)
-        val shorts = buffer.duplicate().apply {
+        val view = buffer.duplicate().apply {
             order(ByteOrder.LITTLE_ENDIAN)
             position(info.offset)
             limit(info.offset + info.size)
-        }.asShortBuffer()
-        val frames = shorts.remaining() / safeChannels
+        }
+        val sampleBytes = bytesPerSample(pcmEncoding)
+        val frames = view.remaining() / (safeChannels * sampleBytes)
         val leftChunk = FloatArray(frames)
         val rightChunk = FloatArray(frames)
-        val frame = ShortArray(safeChannels)
         for (index in 0 until frames) {
-            shorts.get(frame, 0, safeChannels)
-            leftChunk[index] = frame[0] / 32768f
-            rightChunk[index] = (if (safeChannels > 1) frame[1] else frame[0]) / 32768f
+            val l = readPcmSample(view, pcmEncoding)
+            val r = if (safeChannels > 1) readPcmSample(view, pcmEncoding) else l
+            if (safeChannels > 2) {
+                view.position(view.position() + (safeChannels - 2) * sampleBytes)
+            }
+            leftChunk[index] = l
+            rightChunk[index] = r
         }
         left += leftChunk
         right += rightChunk
+    }
+
+    /**
+     * Stateful sequential stereo decoder for chunk-by-chunk consumers like
+     * [com.music.bitchord.playback.karaoke.NvsVocalEngine]. Re-opening
+     * [MediaExtractor] + [MediaCodec] per 5.5 s chunk forces an O(startSec)
+     * WebM/Opus scan on every chunk; keeping one reader open reduces every
+     * sequential chunk's decode to a flat incremental read.
+     */
+    class StereoStreamReader private constructor(
+        private val source: MediaDataSource,
+        private val extractor: MediaExtractor,
+        private val codec: MediaCodec,
+        private var outputChannels: Int,
+        private var outputRate: Int,
+        private var outputEncoding: Int,
+    ) : StereoChunkReader {
+        override fun describe(): String = "StereoStreamReader(${outputRate}Hz,enc=$outputEncoding)"
+
+        private val bufferInfo = MediaCodec.BufferInfo()
+        private var inputDone = false
+        private var outputDone = false
+        private var sawFirstSample = false
+        private var bufferStartSec = 0.0
+        private var leftBuf = FloatArray(0)
+        private var rightBuf = FloatArray(0)
+        private var closed = false
+
+        /**
+         * Returns the sample-accurate stereo slice for `[startSec, endSec)`
+         * paired with its real start timestamp, or null if the decoder hit
+         * EOF/error without producing any samples in that range.
+         */
+        override fun readRegion(startSec: Double, endSec: Double): Pair<StereoPcm, Double>? {
+            if (closed || endSec <= startSec) return null
+            if (!fillUntil(endSec)) return null
+            if (outputRate <= 0 || leftBuf.isEmpty()) return null
+
+            val drop = ((startSec - bufferStartSec) * outputRate).toInt().coerceAtLeast(0)
+            if (drop > 0) {
+                val keep = (leftBuf.size - drop).coerceAtLeast(0)
+                leftBuf = if (keep > 0) leftBuf.copyOfRange(drop, leftBuf.size) else FloatArray(0)
+                rightBuf = if (keep > 0) rightBuf.copyOfRange(drop, rightBuf.size) else FloatArray(0)
+                bufferStartSec += drop.toDouble() / outputRate
+            }
+            if (leftBuf.isEmpty()) return null
+            val want = ((endSec - bufferStartSec) * outputRate).toInt().coerceAtLeast(1)
+            val take = minOf(want, leftBuf.size)
+            val outL = if (take == leftBuf.size) leftBuf.copyOf() else leftBuf.copyOfRange(0, take)
+            val outR = if (take == rightBuf.size) rightBuf.copyOf() else rightBuf.copyOfRange(0, take)
+            return StereoPcm(outL, outR, outputRate.toDouble()) to bufferStartSec
+        }
+
+        /** True when [nextStartSec] is still ahead of or inside the retained tail. */
+        override fun canContinueTo(nextStartSec: Double): Boolean {
+            if (closed || outputRate <= 0 || !sawFirstSample) return false
+            val curEnd = bufferStartSec + leftBuf.size.toDouble() / outputRate
+            return nextStartSec >= bufferStartSec - 0.05 && nextStartSec <= curEnd + 10.0
+        }
+
+        private fun fillUntil(endSec: Double): Boolean {
+            val endUs = (endSec * 1_000_000.0).toLong()
+            val newLeft = ArrayList<FloatArray>()
+            val newRight = ArrayList<FloatArray>()
+            try {
+                while (!outputDone) {
+                    if (sawFirstSample && outputRate > 0) {
+                        val buffered = leftBuf.size + newLeft.sumOf { it.size }
+                        if (bufferStartSec + buffered.toDouble() / outputRate >= endSec) break
+                    }
+                    var progressed = false
+                    while (!inputDone) {
+                        val inputIndex = codec.dequeueInputBuffer(0L)
+                        if (inputIndex < 0) break
+                        val inputBuffer = codec.getInputBuffer(inputIndex) ?: break
+                        progressed = true
+                        val sampleSize = extractor.readSampleData(inputBuffer, 0)
+                        val sampleTimeUs = extractor.sampleTime
+                        if (sampleSize < 0) {
+                            codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            codec.queueInputBuffer(inputIndex, 0, sampleSize, sampleTimeUs, 0)
+                            extractor.advance()
+                            if (sampleTimeUs > endUs + 250_000L) break
+                        }
+                    }
+
+                    var timeout = if (progressed) 0L else TIMEOUT_US
+                    while (!outputDone) {
+                        val outputIndex = codec.dequeueOutputBuffer(bufferInfo, timeout)
+                        if (outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) break
+                        timeout = 0L
+                        when (outputIndex) {
+                            MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                val newFormat = codec.outputFormat
+                                outputRate = newFormat.intOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: outputRate
+                                outputChannels = newFormat.intOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: outputChannels
+                                outputEncoding = newFormat.intOrNull(MediaFormat.KEY_PCM_ENCODING) ?: outputEncoding
+                            }
+                            MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
+                            else -> if (outputIndex >= 0) {
+                                if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                                    outputDone = true
+                                }
+                                if (bufferInfo.size > 0) {
+                                    if (!sawFirstSample) {
+                                        bufferStartSec = bufferInfo.presentationTimeUs / 1_000_000.0
+                                        sawFirstSample = true
+                                    }
+                                    codec.getOutputBuffer(outputIndex)?.let { output ->
+                                        toStereo(output, bufferInfo, outputChannels, outputEncoding, newLeft, newRight)
+                                    }
+                                }
+                                codec.releaseOutputBuffer(outputIndex, false)
+                                if (sawFirstSample && outputRate > 0) {
+                                    val buffered = leftBuf.size + newLeft.sumOf { it.size }
+                                    if (bufferStartSec + buffered.toDouble() / outputRate >= endSec) break
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Stream region decode failed", error)
+                if (!sawFirstSample && newLeft.isEmpty() && leftBuf.isEmpty()) return false
+            }
+            if (newLeft.isNotEmpty()) {
+                val extra = newLeft.sumOf { it.size }
+                val mergedL = FloatArray(leftBuf.size + extra)
+                val mergedR = FloatArray(rightBuf.size + extra)
+                leftBuf.copyInto(mergedL, 0)
+                rightBuf.copyInto(mergedR, 0)
+                var offset = leftBuf.size
+                for (i in newLeft.indices) {
+                    val l = newLeft[i]
+                    val r = newRight[i]
+                    l.copyInto(mergedL, offset)
+                    r.copyInto(mergedR, offset)
+                    offset += l.size
+                }
+                leftBuf = mergedL
+                rightBuf = mergedR
+            }
+            return sawFirstSample && outputRate > 0 && leftBuf.isNotEmpty()
+        }
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            runCatching { extractor.release() }
+            runCatching { source.close() }
+        }
+
+        companion object {
+            fun open(source: MediaDataSource, seekSeconds: Double): StereoStreamReader? {
+                val extractor = MediaExtractor()
+                var codec: MediaCodec? = null
+                return try {
+                    extractor.setDataSource(source)
+                    val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
+                        extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                    } ?: run {
+                        extractor.release()
+                        return null
+                    }
+                    extractor.selectTrack(trackIndex)
+                    val format = extractor.getTrackFormat(trackIndex)
+                    val mime = format.getString(MediaFormat.KEY_MIME) ?: run {
+                        extractor.release()
+                        return null
+                    }
+                    val startUs = (seekSeconds.coerceAtLeast(0.0) * 1_000_000.0).toLong()
+                    if (startUs > 0L) extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    codec = createAudioDecoder(mime) ?: run {
+                        extractor.release()
+                        return null
+                    }
+                    codec.configure(format, null, null, 0)
+                    codec.start()
+                    val channels = format.intOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: 1
+                    val rate = format.intOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: 0
+                    val encoding = format.intOrNull(MediaFormat.KEY_PCM_ENCODING) ?: C.ENCODING_PCM_16BIT
+                    StereoStreamReader(source, extractor, codec, channels, rate, encoding)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Failed opening StereoStreamReader", error)
+                    runCatching { codec?.stop() }
+                    runCatching { codec?.release() }
+                    runCatching { extractor.release() }
+                    null
+                }
+            }
+        }
     }
 
     private fun MediaFormat.intOrNull(key: String): Int? = if (containsKey(key)) getInteger(key) else null
